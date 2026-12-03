@@ -398,3 +398,50 @@ pub fn signal_existing_tray_instance(
 ) -> bool {
     false
 }
+
+/// Toggles macOS Dock icon visibility by switching `NSApplication` between
+/// `NSApplicationActivationPolicyRegular` (0, visible in Dock & Cmd+Tab) and
+/// `NSApplicationActivationPolicyAccessory` (1, menu bar only, hidden from Dock).
+pub fn set_dock_icon_visible(visible: bool) {
+    use std::ffi::{c_char, c_void};
+
+    unsafe extern "C" {
+        fn objc_getClass(name: *const c_char) -> *mut c_void;
+        fn sel_registerName(name: *const c_char) -> *mut c_void;
+        fn objc_msgSend();
+    }
+
+    const NS_APPLICATION_ACTIVATION_POLICY_REGULAR: isize = 0;
+    const NS_APPLICATION_ACTIVATION_POLICY_ACCESSORY: isize = 1;
+
+    unsafe {
+        let cls = objc_getClass(c"NSApplication".as_ptr());
+        if cls.is_null() {
+            return;
+        }
+        let sel_shared = sel_registerName(c"sharedApplication".as_ptr());
+        let send_id: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let app = send_id(cls, sel_shared);
+        if app.is_null() {
+            return;
+        }
+
+        let policy = if visible {
+            NS_APPLICATION_ACTIVATION_POLICY_REGULAR
+        } else {
+            NS_APPLICATION_ACTIVATION_POLICY_ACCESSORY
+        };
+        let sel_set_policy = sel_registerName(c"setActivationPolicy:".as_ptr());
+        let send_policy: unsafe extern "C" fn(*mut c_void, *mut c_void, isize) -> i8 =
+            std::mem::transmute(objc_msgSend as *const c_void);
+        let _ = send_policy(app, sel_set_policy, policy);
+
+        if visible {
+            let sel_activate = sel_registerName(c"activateIgnoringOtherApps:".as_ptr());
+            let send_activate: unsafe extern "C" fn(*mut c_void, *mut c_void, i8) =
+                std::mem::transmute(objc_msgSend as *const c_void);
+            send_activate(app, sel_activate, 1);
+        }
+    }
+}

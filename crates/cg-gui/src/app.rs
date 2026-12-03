@@ -30,7 +30,8 @@ use crate::tray_win::{
     HotkeyRegistrationReport, LogicalRect, SingleInstanceOutcome, TrayChannel, TrayEvent,
     TrayHandle, TrayTone, TrayVaultMenuItem, acquire_single_instance, apply_win11_round_corners,
     compute_hud_bounds, ensure_window_on_screen, minimize_window_smooth, primary_work_area_logical,
-    restore_window_if_minimized, signal_existing_tray_instance, toggle_maximize_window_smooth,
+    restore_window_if_minimized, set_dock_icon_visible, signal_existing_tray_instance,
+    toggle_maximize_window_smooth,
 };
 use crate::views;
 use crate::widgets::controls::{
@@ -3556,6 +3557,7 @@ pub fn toggle_hud_window(ctrl: Entity<AppController>, cx: &mut App) {
 
 /// Opens or focuses Mode B Wide Bento Main Console (`1020x700`, auto-clamped to DPI work area).
 pub fn open_console_window(ctrl: Entity<AppController>, cx: &mut App) {
+    set_dock_icon_visible(true);
     let existing = ctrl.read(cx).console_window;
     if let Some(handle) = existing
         && handle
@@ -4071,6 +4073,8 @@ impl ConsoleWindowView {
                     }
                 });
                 cx.quit();
+            } else {
+                set_dock_icon_visible(false);
             }
             true
         });
@@ -5412,6 +5416,8 @@ fn render_ceramic_header(
                                             }
                                         });
                                         cx.quit();
+                                    } else {
+                                        set_dock_icon_visible(false);
                                     }
                                 }),
                             ),
@@ -6131,11 +6137,14 @@ pub fn run(args: LaunchArgs) {
             .detach();
 
             if args.start_hud {
+                set_dock_icon_visible(false);
                 open_hud_window(ctrl.clone(), cx);
-            } else if !args.start_in_tray {
+            } else if args.start_in_tray {
+                set_dock_icon_visible(false);
+            } else {
                 open_console_window(ctrl.clone(), cx);
+                cx.activate(true);
             }
-            cx.activate(true);
         });
 }
 

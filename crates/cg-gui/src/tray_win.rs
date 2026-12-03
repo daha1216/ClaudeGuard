@@ -1445,6 +1445,9 @@ mod win_impl {
         .is_ok();
         ok && enabled == 0
     }
+
+    pub fn set_dock_icon_visible(_visible: bool) {}
+
     /// Signals an already-running ClaudeGuard v4 tray window if present.
     /// - In normal mode (`!is_demo`), wakes the existing instance (`ToggleHud` or `OpenConsole`)
     ///   and returns `true` so the caller can exit cleanly without spawning duplicate tray icons.
@@ -1566,6 +1569,8 @@ mod win_impl {
     pub fn query_windows_reduce_motion() -> bool {
         false
     }
+
+    pub fn set_dock_icon_visible(_visible: bool) {}
 
     pub fn signal_existing_tray_instance(
         _is_demo: bool,
@@ -1702,7 +1707,7 @@ pub use win_impl::{
     SingleInstanceGuard, SingleInstanceOutcome, TrayHandle, acquire_single_instance,
     apply_win11_round_corners, ensure_window_on_screen, minimize_window_smooth,
     primary_work_area_logical, query_windows_reduce_motion, restore_window_if_minimized,
-    signal_existing_tray_instance, toggle_maximize_window_smooth,
+    set_dock_icon_visible, signal_existing_tray_instance, toggle_maximize_window_smooth,
 };
 
 #[cfg(target_os = "macos")]
@@ -1710,7 +1715,7 @@ pub use crate::tray_macos::{
     SingleInstanceGuard, SingleInstanceOutcome, TrayHandle, acquire_single_instance,
     apply_win11_round_corners, ensure_window_on_screen, minimize_window_smooth,
     primary_work_area_logical, query_windows_reduce_motion, restore_window_if_minimized,
-    signal_existing_tray_instance, toggle_maximize_window_smooth,
+    set_dock_icon_visible, signal_existing_tray_instance, toggle_maximize_window_smooth,
 };
 
 #[cfg(test)]
