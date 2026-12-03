@@ -4020,13 +4020,16 @@ impl ProcessScanner {
             collected
         };
 
-        let snap = build_process_snapshot_from_table(
+        #[allow(unused_mut)]
+        let mut snap = build_process_snapshot_from_table(
             all_procs,
             &claude_dirs_l,
             &chatgpt_dirs_l,
             &ag_dirs_l,
             unix_now(),
         );
+        #[cfg(target_os = "macos")]
+        crate::macos::process::enrich_process_snapshot_macos(&mut snap);
         *self.cache.write().unwrap_or_else(|e| e.into_inner()) = snap.clone();
         snap
     }

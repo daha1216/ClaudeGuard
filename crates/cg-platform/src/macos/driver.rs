@@ -1,7 +1,9 @@
 //! Native macOS `PlatformDriver` implementation.
 //!
-//! M1 wires elevation check, macOS secret protection, and honest capability reporting.
-//! M2–M4 progressively fill in access/TUN, process/netwatch, `pfctl` firewall, vaults, and cleanroom.
+//! M1: elevation check, ring AES-256-GCM + `CGMAC001` secret protection.
+//! M2: `scutil --proxy` + `getifaddrs`/`netstat` TUN inspection, `sysinfo`/`libproc` process guard,
+//!     `lsof` TCP leak scanner, and `/etc/localtime` + `AppleLocale` env reader.
+//! M3–M4: `pfctl-rs` firewall, LaunchDaemon, vaults, cleanroom, and CLI hooks.
 
 use std::path::PathBuf;
 
@@ -36,12 +38,12 @@ impl PlatformDriver for MacosPlatformDriver {
             lockdown: false,
             global_cut: false,
             nic_disable: false,
-            access_path_inspection: false,
-            leak_watch: false,
+            access_path_inspection: true,
+            leak_watch: true,
             toast_notifications: false,
             dpapi_secrets: true,
-            env_alignment: false,
-            process_guard: false,
+            env_alignment: true,
+            process_guard: true,
         }
     }
 
@@ -54,47 +56,50 @@ impl PlatformDriver for MacosPlatformDriver {
     }
 
     fn read_access_evidence(&self) -> PlatformResult<AccessEvidenceRaw> {
-        Err(PlatformError::unsupported(
-            "access_path_inspection",
-            "macOS proxy/TUN inspection will be enabled in M2",
-        ))
+        Ok(crate::macos::access::read_proxy_evidence())
     }
 
     fn detect_tun_adapter(&self) -> PlatformResult<Option<String>> {
-        Ok(None)
+        Ok(crate::macos::access::detect_tun_adapter())
     }
 
     fn inspect_access_path(
         &self,
-        _monitored_hosts: &[String],
+        monitored_hosts: &[String],
     ) -> PlatformResult<(AccessPath, AccessInfo)> {
-        Err(PlatformError::unsupported(
-            "access_path_inspection",
-            "macOS proxy/TUN inspection will be enabled in M2",
-        ))
+        Ok(crate::macos::access::inspect_access_path(monitored_hosts))
     }
 
     fn scan_tcp_connections(&self) -> PlatformResult<Vec<TcpConn>> {
-        Ok(Vec::new())
+        Ok(crate::macos::netwatch::established_conns())
     }
 
-    fn discover_agent_exes(&self, _agent_id: &str) -> PlatformResult<Vec<PathBuf>> {
-        Ok(Vec::new())
+    fn discover_agent_exes(&self, agent_id: &str) -> PlatformResult<Vec<PathBuf>> {
+        Ok(crate::macos::process::discover_agent_exes(agent_id))
     }
 
-    fn kill_gui_agent(&self, _agent_id: &str) -> PlatformResult<Vec<ProcessIdentity>> {
-        Ok(Vec::new())
+    fn discover_cli_exes(&self, cli_id: &str) -> PlatformResult<Vec<PathBuf>> {
+        Ok(crate::macos::process::discover_cli_exes(cli_id))
     }
 
-    fn sweep_claude(&self, _mode: SweepMode) -> PlatformResult<SweepReport> {
-        Ok(SweepReport::default())
+    fn kill_gui_agent(&self, agent_id: &str) -> PlatformResult<Vec<ProcessIdentity>> {
+        Ok(crate::macos::process::kill_gui_agent(agent_id))
     }
 
-    fn launch_app_normal_privilege(&self, _target: &LaunchTarget) -> PlatformResult<()> {
-        Err(PlatformError::unsupported(
-            "process_guard",
-            "macOS app launcher will be enabled in M2",
-        ))
+    fn kill_cli_agent(&self, cli_id: &str) -> PlatformResult<Vec<ProcessIdentity>> {
+        Ok(crate::macos::process::kill_cli_agent(cli_id))
+    }
+
+    fn sweep_claude(&self, mode: SweepMode) -> PlatformResult<SweepReport> {
+        Ok(crate::macos::process::sweep_claude(mode))
+    }
+
+    fn sweep_all_orphans(&self) -> PlatformResult<SweepReport> {
+        Ok(crate::macos::process::sweep_claude(SweepMode::Residual))
+    }
+
+    fn launch_app_normal_privilege(&self, target: &LaunchTarget) -> PlatformResult<()> {
+        crate::macos::process::launch_normal_privilege(target)
     }
 
     fn send_toast(&self, _title: &str, _body: &str) -> PlatformResult<()> {
@@ -110,7 +115,7 @@ impl PlatformDriver for MacosPlatformDriver {
     }
 
     fn read_env_info(&self) -> PlatformResult<EnvInfo> {
-        Ok(EnvInfo::default())
+        Ok(crate::macos::env::read_env_info())
     }
 
     fn read_default_location(&self) -> PlatformResult<(Option<String>, Option<String>)> {
