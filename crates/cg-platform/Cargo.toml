@@ -20,6 +20,7 @@ hmac = "0.13"
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
 ring = "0.17"
+pfctl = "0.7"
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"

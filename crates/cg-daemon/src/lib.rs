@@ -28,5 +28,7 @@ pub mod ipc_pipe;
 pub mod ipc_unix;
 pub mod journal;
 pub mod protocol;
+#[cfg(target_os = "macos")]
+pub mod service_macos;
 pub mod service_win;
 pub mod wsl_bridge;

@@ -889,7 +889,7 @@ mod win_service {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod stub_service {
     use super::*;
 
@@ -921,7 +921,13 @@ pub use win_service::{
     install_service, query_service_status, run_as_windows_service, uninstall_service,
 };
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub use crate::service_macos::{
+    install_service, query_service_status, run_as_macos_service as run_as_windows_service,
+    uninstall_service,
+};
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub use stub_service::{
     install_service, query_service_status, run_as_windows_service, uninstall_service,
 };

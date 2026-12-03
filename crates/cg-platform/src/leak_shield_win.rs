@@ -312,21 +312,38 @@ fn remove_shield_rules_with_collection(
 
 #[cfg(not(windows))]
 pub fn sync_leak_shield(
-    _app_paths: &[PathBuf],
-    _block_quic: bool,
-    _block_dns_doh: bool,
-    _block_ipv6: bool,
+    app_paths: &[PathBuf],
+    block_quic: bool,
+    block_dns_doh: bool,
+    block_ipv6: bool,
 ) -> PlatformResult<LeakShieldStatus> {
-    Ok(LeakShieldStatus::default())
+    #[cfg(target_os = "macos")]
+    return crate::macos::leak_shield::sync_leak_shield(
+        app_paths,
+        block_quic,
+        block_dns_doh,
+        block_ipv6,
+    );
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app_paths, block_quic, block_dns_doh, block_ipv6);
+        Ok(LeakShieldStatus::default())
+    }
 }
 
 #[cfg(not(windows))]
 pub fn clear_leak_shield() -> PlatformResult<usize> {
+    #[cfg(target_os = "macos")]
+    return crate::macos::leak_shield::clear_leak_shield();
+    #[cfg(not(target_os = "macos"))]
     Ok(0)
 }
 
 #[cfg(not(windows))]
 pub fn inspect_leak_shield() -> LeakShieldStatus {
+    #[cfg(target_os = "macos")]
+    return crate::macos::leak_shield::inspect_leak_shield();
+    #[cfg(not(target_os = "macos"))]
     LeakShieldStatus::default()
 }
 

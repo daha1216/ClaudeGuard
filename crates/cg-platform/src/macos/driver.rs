@@ -12,20 +12,18 @@ use crate::crypto_win::DpapiScope;
 use crate::env_win::EnvInfo;
 use crate::netwatch_win::TcpConn;
 use crate::process_win::{LaunchTarget, ProcessIdentity, SweepMode, SweepReport};
+use crate::macos::firewall_pf::shared_pf_engine;
 use crate::traits::{
     FirewallEngine, PlatformCapabilities, PlatformDriver, PlatformError, PlatformResult,
-    UnsupportedFirewallEngine,
 };
 
 /// Native macOS `PlatformDriver`.
 #[derive(Debug, Default)]
-pub struct MacosPlatformDriver {
-    firewall: UnsupportedFirewallEngine,
-}
+pub struct MacosPlatformDriver;
 
 impl MacosPlatformDriver {
     pub fn new() -> Self {
-        Self::default()
+        Self
     }
 }
 
@@ -33,10 +31,10 @@ impl PlatformDriver for MacosPlatformDriver {
     fn capabilities(&self) -> PlatformCapabilities {
         PlatformCapabilities {
             os: "macos".to_string(),
-            firewall_engine: self.firewall.engine_name().to_string(),
+            firewall_engine: self.firewall().engine_name().to_string(),
             app_quarantine: false,
-            lockdown: false,
-            global_cut: false,
+            lockdown: true,
+            global_cut: true,
             nic_disable: false,
             access_path_inspection: true,
             leak_watch: true,
@@ -48,7 +46,7 @@ impl PlatformDriver for MacosPlatformDriver {
     }
 
     fn firewall(&self) -> &dyn FirewallEngine {
-        &self.firewall
+        shared_pf_engine()
     }
 
     fn is_elevated(&self) -> PlatformResult<bool> {

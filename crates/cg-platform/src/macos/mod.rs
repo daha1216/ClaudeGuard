@@ -6,6 +6,8 @@ pub mod access;
 pub mod crypto;
 pub mod driver;
 pub mod env;
+pub mod firewall_pf;
+pub mod leak_shield;
 pub mod netwatch;
 pub mod path_guard;
 pub mod process;
