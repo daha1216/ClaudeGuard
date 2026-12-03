@@ -13,9 +13,6 @@ use crate::probe_http::{
 use crate::traits::{PlatformError, PlatformResult};
 
 /// Official ClaudeGuard repository for self-update checks.
-#[cfg(target_os = "macos")]
-pub const CLAUDEGUARD_REPO: &str = "Latte0510/ClaudeGuard";
-#[cfg(not(target_os = "macos"))]
 pub const CLAUDEGUARD_REPO: &str = "daha1216/ClaudeGuard";
 
 /// Preferred release asset suffixes for the current host OS and architecture.
