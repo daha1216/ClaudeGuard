@@ -404,10 +404,17 @@ pub fn validate_vault_id(vault_id: &str) -> Result<(), String> {
 
 /// Computes `<home>\AppData\Local\ClaudeGuard\Vaults` for a resolved interactive user home.
 pub fn vaults_root_for_user_home(home: &Path) -> PathBuf {
-    home.join("AppData")
-        .join("Local")
-        .join("ClaudeGuard")
-        .join("Vaults")
+    #[cfg(target_os = "macos")]
+    {
+        crate::macos::vault::vaults_root_for_user_home(home)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        home.join("AppData")
+            .join("Local")
+            .join("ClaudeGuard")
+            .join("Vaults")
+    }
 }
 
 fn is_service_profile_path(path: &Path) -> bool {
@@ -725,6 +732,16 @@ pub fn plan_vault_launch_env_and_args(
         crate::process_win::user_home_dirs().into_iter().next()
     } else {
         std::env::var_os("USERPROFILE")
+            .or_else(|| {
+                #[cfg(target_os = "macos")]
+                {
+                    std::env::var_os("HOME")
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    None
+                }
+            })
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .filter(|h| !is_service_profile_path(h))

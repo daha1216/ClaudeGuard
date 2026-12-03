@@ -336,12 +336,27 @@ fn resolve_effective_home(user_home: Option<&Path>) -> Option<PathBuf> {
     if let Some(h) = user_home {
         return Some(h.to_path_buf());
     }
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos::vault::macos_user_home_dirs().into_iter().next();
+    }
+    #[cfg(not(target_os = "macos"))]
     std::env::var_os("USERPROFILE")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
 }
 
 fn resolve_appdata_dirs(user_home: Option<&Path>, effective_home: &Path) -> (PathBuf, PathBuf) {
+    #[cfg(target_os = "macos")]
+    {
+        let mac_app_support = effective_home.join("Library").join("Application Support");
+        let win_roaming = effective_home.join("AppData").join("Roaming");
+        // Use macOS `~/Library/Application Support` for real host scans or macOS-layout sandboxes,
+        // while preserving Windows `AppData/{Roaming,Local}` for cross-platform unit test fixtures.
+        if user_home.is_none() || (mac_app_support.is_dir() && !win_roaming.is_dir()) {
+            return (mac_app_support.clone(), mac_app_support);
+        }
+    }
     if user_home.is_some() {
         return (
             effective_home.join("AppData").join("Roaming"),
@@ -364,6 +379,26 @@ fn should_query_host_os(user_home: Option<&Path>) -> bool {
     let Some(home) = user_home else {
         return true;
     };
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(real_home) = std::env::var_os("HOME").filter(|v| !v.is_empty()) {
+            let a = home.to_string_lossy().trim_end_matches('/').to_string();
+            let b = PathBuf::from(real_home)
+                .to_string_lossy()
+                .trim_end_matches('/')
+                .to_string();
+            if a == b {
+                return true;
+            }
+        }
+        let s = home.to_string_lossy().trim_end_matches('/').to_string();
+        if let Some(rest) = s.strip_prefix("/Users/") {
+            return !rest.is_empty() && !rest.contains('/');
+        }
+        return false;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     if let Some(real_profile) = std::env::var_os("USERPROFILE").filter(|v| !v.is_empty()) {
         let a = home
             .to_string_lossy()
@@ -396,6 +431,7 @@ fn should_query_host_os(user_home: Option<&Path>) -> bool {
         return !rest.is_empty() && !rest.contains('\\');
     }
     false
+    }
 }
 
 fn collect_cleanroom_plan(
@@ -2113,7 +2149,13 @@ fn apply_backup_dir_strict_acl_if_service(dir: &Path) {
 }
 
 #[cfg(not(windows))]
-fn apply_backup_dir_strict_acl_if_service(_dir: &Path) {}
+fn apply_backup_dir_strict_acl_if_service(dir: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
+    }
+}
 
 /// Converts Unix epoch seconds to an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SS.000Z`)
 /// using Howard Hinnant's civil-from-days algorithm (zero external time crate).

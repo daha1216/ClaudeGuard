@@ -1691,6 +1691,12 @@ pub fn user_home_dirs_from_roots(
 /// Collect real interactive user homes: `ProfileList` (with `active_interactive_user_sid` first),
 /// followed by `%USERPROFILE%` (non-`systemprofile`) and `C:\Users\*` fallback.
 pub fn user_home_dirs() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos::vault::macos_user_home_dirs();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     let mut homes = Vec::new();
     let mut seen = HashSet::new();
 
@@ -1718,6 +1724,7 @@ pub fn user_home_dirs() -> Vec<PathBuf> {
         }
     }
     homes
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
