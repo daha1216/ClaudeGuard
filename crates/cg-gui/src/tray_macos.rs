@@ -8,7 +8,7 @@ use std::os::unix::io::AsRawFd;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
@@ -138,27 +138,21 @@ unsafe impl Send for MainThreadTrayIcon {}
 unsafe impl Sync for MainThreadTrayIcon {}
 
 /// Live macOS Menu Bar status item handle.
+///
+/// Lazily constructs `NSStatusItem` on the first `set_status` call (inside `gpui::application().run(...)`)
+/// so `tray-icon` never calls `[NSApplication sharedApplication]` before `GPUIApplication` registers itself.
 pub struct TrayHandle {
-    icon: Option<MainThreadTrayIcon>,
+    icon: Mutex<Option<MainThreadTrayIcon>>,
+    channel: TrayChannel,
     stop_flag: Arc<AtomicBool>,
     listener_thread: Option<JoinHandle<()>>,
 }
 
 impl TrayHandle {
     pub fn start(channel: TrayChannel) -> Result<Self, String> {
-        let menu = build_tray_menu()?;
-        let icon_img = build_tray_icon(TrayTone::Healthy, false)?;
-
-        let tray = TrayIconBuilder::new()
-            .with_menu(Box::new(menu))
-            .with_tooltip("ClaudeGuard — macOS 出口合规守护")
-            .with_icon(icon_img)
-            .with_menu_on_left_click(true)
-            .build()
-            .map_err(|e| format!("failed to create macOS NSStatusItem: {e}"))?;
-
         let stop_flag = Arc::new(AtomicBool::new(false));
         let thread_stop = Arc::clone(&stop_flag);
+        let thread_channel = channel.clone();
         let listener_thread = std::thread::Builder::new()
             .name("cg-macos-tray-events".to_string())
             .spawn(move || {
@@ -177,7 +171,7 @@ impl TrayHandle {
                             _ => None,
                         };
                         if let Some(tray_ev) = mapped {
-                            channel.send(tray_ev);
+                            thread_channel.send(tray_ev);
                         }
                     }
                     std::thread::sleep(std::time::Duration::from_millis(80));
@@ -186,14 +180,44 @@ impl TrayHandle {
             .ok();
 
         Ok(Self {
-            icon: Some(MainThreadTrayIcon(tray)),
+            icon: Mutex::new(None),
+            channel,
             stop_flag,
             listener_thread,
         })
     }
 
+    fn ensure_attached(&self, tone: TrayTone, paused: bool, tooltip: &str) {
+        let Ok(mut guard) = self.icon.lock() else {
+            return;
+        };
+        if guard.is_some() {
+            return;
+        }
+        let _ = &self.channel;
+        let Ok(menu) = build_tray_menu() else {
+            return;
+        };
+        let Ok(icon_img) = build_tray_icon(tone, paused) else {
+            return;
+        };
+        if let Ok(tray) = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_tooltip(tooltip)
+            .with_icon(icon_img)
+            .with_menu_on_left_click(true)
+            .build()
+        {
+            *guard = Some(MainThreadTrayIcon(tray));
+        }
+    }
+
     pub fn set_status(&self, tone: TrayTone, paused: bool, tooltip: &str) {
-        let Some(ref holder) = self.icon else {
+        self.ensure_attached(tone, paused, tooltip);
+        let Ok(guard) = self.icon.lock() else {
+            return;
+        };
+        let Some(ref holder) = *guard else {
             return;
         };
         if let Ok(new_icon) = build_tray_icon(tone, paused) {
@@ -234,7 +258,9 @@ impl TrayHandle {
 
     pub fn shutdown(&mut self) {
         self.stop_flag.store(true, Ordering::Relaxed);
-        self.icon.take();
+        if let Ok(mut guard) = self.icon.lock() {
+            guard.take();
+        }
         if let Some(handle) = self.listener_thread.take() {
             let _ = handle.join();
         }
