@@ -350,7 +350,9 @@ impl PipeServer {
                 socket_path.display()
             ))
         })?;
-        let sock_mode = if is_root_prod { 0o660 } else { 0o600 };
+        // Root socket uses 0666 so desktop users (UID >= 500, group `staff`) can connect;
+        // actual caller authorization is enforced strictly via kernel `getpeereid` in `is_peer_authorized`.
+        let sock_mode = if is_root_prod { 0o666 } else { 0o600 };
         let _ = fs::set_permissions(&socket_path, fs::Permissions::from_mode(sock_mode));
         listener.set_nonblocking(true).map_err(|e| PipeError::Win32 {
             code: e.raw_os_error().unwrap_or(0) as u32,

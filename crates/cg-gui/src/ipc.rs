@@ -2022,9 +2022,55 @@ pub fn start_daemon_service_elevated() -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 pub fn start_daemon_service_elevated() -> Result<(), String> {
-    Err("仅 Windows 支持通过服务管理器启动 ClaudeGuardService".into())
+    let daemon_exe = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("claudeguard-daemon")))
+        .filter(|p| p.is_file())
+        .or_else(|| {
+            let app_bin =
+                std::path::PathBuf::from("/Applications/ClaudeGuard.app/Contents/MacOS/claudeguard-daemon");
+            app_bin.is_file().then_some(app_bin)
+        })
+        .ok_or_else(|| {
+            "未找到 claudeguard-daemon 可执行文件，请确保从完整的 ClaudeGuard.app 启动".to_string()
+        })?;
+
+    let daemon_str = daemon_exe
+        .to_str()
+        .ok_or_else(|| "claudeguard-daemon 路径包含无效 UTF-8 字符".to_string())?;
+
+    // Invoke macOS native Touch ID / Administrator password authorization dialog via osascript.
+    // Arguments are passed via `on run argv` + `quoted form of` so shell injection is impossible.
+    let script = r#"on run argv
+  set binPath to quoted form of (item 1 of argv)
+  do shell script (binPath & " --install-service --start") with administrator privileges
+end run"#;
+
+    let output = std::process::Command::new("/usr/bin/osascript")
+        .args(["-e", script, "--", daemon_str])
+        .output()
+        .map_err(|e| format!("拉起 macOS 管理员授权弹窗失败：{e}"))?;
+
+    if output.status.success() {
+        return Ok(());
+    }
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("user canceled") || lower.contains("-128") {
+        return Err("已取消管理员授权，无法安装并启动系统级 LaunchDaemon 服务".into());
+    }
+    Err(format!(
+        "安装并启动 LaunchDaemon 失败：{}",
+        stderr.trim()
+    ))
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+pub fn start_daemon_service_elevated() -> Result<(), String> {
+    Err("当前操作系统暂不支持自动提权启动守护服务".into())
 }
 
 #[cfg(test)]

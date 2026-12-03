@@ -16,7 +16,6 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::tray_win::{
     HotkeyRegistrationReport, LogicalRect, TrayChannel, TrayEvent, TrayTone, TrayVaultMenuItem,
-    render_tray_shield_argb,
 };
 
 const MENU_ID_OPEN_CONSOLE: &str = "cg.open_console";
@@ -83,33 +82,121 @@ pub fn acquire_single_instance() -> SingleInstanceOutcome {
     }
 }
 
-fn status_rgb_for_tone(tone: TrayTone, paused: bool) -> (u8, u8, u8) {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShieldGlyph {
+    Check,
+    Exclaim,
+    Cross,
+}
+
+fn glyph_for_tone(tone: TrayTone, paused: bool) -> ShieldGlyph {
     if paused {
-        return (245, 158, 11); // Amber
+        return ShieldGlyph::Exclaim;
     }
     match tone {
-        TrayTone::Healthy => (16, 185, 129), // Emerald
-        TrayTone::Tripped => (239, 68, 68),  // Crimson
-        TrayTone::Warn => (245, 158, 11),    // Amber
+        TrayTone::Healthy => ShieldGlyph::Check,
+        TrayTone::Warn => ShieldGlyph::Exclaim,
+        TrayTone::Tripped => ShieldGlyph::Cross,
     }
 }
 
-/// Renders a 44×44 (`@2x` Retina 22pt) RGBA shield icon using `tray_win::render_tray_shield_argb`.
-fn build_tray_icon(tone: TrayTone, paused: bool) -> Result<Icon, String> {
-    const DIM: u32 = 44;
-    let argb = render_tray_shield_argb(DIM as usize, status_rgb_for_tone(tone, paused));
-    let mut rgba = Vec::with_capacity(argb.len() * 4);
-    for px in argb {
-        let a = ((px >> 24) & 0xFF) as u8;
-        let r = ((px >> 16) & 0xFF) as u8;
-        let g = ((px >> 8) & 0xFF) as u8;
-        let b = (px & 0xFF) as u8;
-        rgba.push(r);
-        rgba.push(g);
-        rgba.push(b);
-        rgba.push(a);
+fn dist_to_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let vx = bx - ax;
+    let vy = by - ay;
+    let wx = px - ax;
+    let wy = py - ay;
+    let len2 = vx * vx + vy * vy;
+    let t = if len2 > 1e-6 {
+        ((wx * vx + wy * vy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dx = px - (ax + t * vx);
+    let dy = py - (ay + t * vy);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// Signed distance to a crisp Apple SF-Symbol-proportioned shield in normalized `[-1, 1]` coords.
+/// Negative inside, positive outside.
+fn shield_sdf(x: f32, y: f32) -> f32 {
+    let ax = x.abs();
+    // Top crest arches gently from (0, -0.76) down to shoulder (0.58, -0.58).
+    let top_y = -0.76 + 0.18 * (ax / 0.58).min(1.25).powf(1.35);
+    let d_top = top_y - y;
+
+    // Side & tapered bottom profile: vertical down to y = -0.02, then smooth taper to tip (0, 0.78).
+    let half_w = if y <= -0.02 {
+        0.58
+    } else {
+        let t = ((y + 0.02) / 0.80).clamp(0.0, 1.0);
+        0.58 * (1.0 - t * t).max(0.0).powf(0.62)
+    };
+    let d_side = ax - half_w;
+    let d_bottom = y - 0.78;
+
+    // Rounded corner blend so shoulders and bottom tip look smooth like SF Symbols.
+    let raw = d_top.max(d_side).max(d_bottom);
+    raw - 0.035
+}
+
+/// Distance to the cutout symbol inside the shield (`✓`, `!`, or `×`).
+fn glyph_cutout_dist(x: f32, y: f32, glyph: ShieldGlyph) -> f32 {
+    match glyph {
+        ShieldGlyph::Check => {
+            let s1 = dist_to_segment(x, y, -0.24, 0.02, -0.05, 0.22);
+            let s2 = dist_to_segment(x, y, -0.05, 0.22, 0.27, -0.20);
+            s1.min(s2) - 0.068
+        }
+        ShieldGlyph::Exclaim => {
+            let bar = dist_to_segment(x, y, 0.0, -0.26, 0.0, 0.08) - 0.068;
+            let dot = (x * x + (y - 0.26) * (y - 0.26)).sqrt() - 0.078;
+            bar.min(dot)
+        }
+        ShieldGlyph::Cross => {
+            let s1 = dist_to_segment(x, y, -0.20, -0.20, 0.20, 0.20);
+            let s2 = dist_to_segment(x, y, 0.20, -0.20, -0.20, 0.20);
+            s1.min(s2) - 0.066
+        }
     }
-    Icon::from_rgba(rgba, DIM, DIM).map_err(|e| format!("failed to build macOS tray icon: {e}"))
+}
+
+/// Renders a crisp 36×36 (`@2x` 18pt) macOS monochrome template shield icon (`checkmark.shield.fill` style).
+/// macOS AppKit automatically tints template icons black on light menu bars and white on dark menu bars.
+fn build_tray_icon(tone: TrayTone, paused: bool) -> Result<Icon, String> {
+    const DIM: usize = 36;
+    const SS: usize = 4;
+    let glyph = glyph_for_tone(tone, paused);
+    let mut rgba = vec![0u8; DIM * DIM * 4];
+    let inv_total = 1.0 / (SS * SS) as f32;
+
+    for py in 0..DIM {
+        for px in 0..DIM {
+            let mut cov = 0.0_f32;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let u = (px as f32 + (sx as f32 + 0.5) / SS as f32) / DIM as f32;
+                    let v = (py as f32 + (sy as f32 + 0.5) / SS as f32) / DIM as f32;
+                    // Map [0, 1] -> [-1.12, 1.12] to leave native macOS menu bar breathing room.
+                    let x = (u * 2.0 - 1.0) * 1.12;
+                    let y = (v * 2.0 - 1.0) * 1.12;
+                    let inside_shield = shield_sdf(x, y) < 0.0;
+                    let inside_cutout = glyph_cutout_dist(x, y, glyph) < 0.0;
+                    if inside_shield && !inside_cutout {
+                        cov += 1.0;
+                    }
+                }
+            }
+            let alpha = (cov * inv_total * 255.0).round().clamp(0.0, 255.0) as u8;
+            let off = (py * DIM + px) * 4;
+            // Template icons use alpha mask; RGB is pure black/white (macOS ignores RGB when template=true).
+            rgba[off] = 0;
+            rgba[off + 1] = 0;
+            rgba[off + 2] = 0;
+            rgba[off + 3] = alpha;
+        }
+    }
+    Icon::from_rgba(rgba, DIM as u32, DIM as u32)
+        .map_err(|e| format!("failed to build macOS template tray icon: {e}"))
 }
 
 fn build_tray_menu() -> Result<Menu, String> {
@@ -204,7 +291,7 @@ impl TrayHandle {
         if let Ok(tray) = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip(tooltip)
-            .with_icon(icon_img)
+            .with_icon_templated(icon_img)
             .with_menu_on_left_click(true)
             .build()
         {
@@ -221,7 +308,7 @@ impl TrayHandle {
             return;
         };
         if let Ok(new_icon) = build_tray_icon(tone, paused) {
-            let _ = holder.0.set_icon(Some(new_icon));
+            let _ = holder.0.set_icon_templated(Some(new_icon));
         }
         let _ = holder.0.set_tooltip(Some(tooltip));
     }
