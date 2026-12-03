@@ -9,6 +9,7 @@ pub mod env;
 pub mod firewall_pf;
 pub mod leak_shield;
 pub mod netwatch;
+pub mod notify;
 pub mod path_guard;
 pub mod process;
 pub mod vault;

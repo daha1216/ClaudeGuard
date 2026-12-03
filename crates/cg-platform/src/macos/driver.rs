@@ -38,7 +38,7 @@ impl PlatformDriver for MacosPlatformDriver {
             nic_disable: false,
             access_path_inspection: true,
             leak_watch: true,
-            toast_notifications: false,
+            toast_notifications: true,
             dpapi_secrets: true,
             env_alignment: true,
             process_guard: true,
@@ -100,8 +100,8 @@ impl PlatformDriver for MacosPlatformDriver {
         crate::macos::process::launch_normal_privilege(target)
     }
 
-    fn send_toast(&self, _title: &str, _body: &str) -> PlatformResult<()> {
-        Ok(())
+    fn send_toast(&self, title: &str, body: &str) -> PlatformResult<()> {
+        crate::macos::notify::send_notification(title, body)
     }
 
     fn protect_secret(&self, plaintext: &[u8]) -> PlatformResult<Vec<u8>> {

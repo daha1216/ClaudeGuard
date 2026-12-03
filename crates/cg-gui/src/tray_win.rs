@@ -1499,7 +1499,7 @@ mod win_impl {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod win_impl {
     use super::*;
 
@@ -1584,7 +1584,7 @@ const TRAY_SHIELD_64_RGBA: &[u8] = include_bytes!("../assets/icons/brands/tray_s
 /// directly from the embedded 64×64 artwork master, composited with a compact lower-right semantic
 /// status gem (crisp pearl halo cutout for both Light & Dark Windows 11 taskbars).
 /// Returns little-endian `0xAARRGGBB` pixels suitable for Win32 32bpp `CreateBitmap`.
-fn render_tray_shield_argb(size: usize, status_rgb: (u8, u8, u8)) -> Vec<u32> {
+pub(crate) fn render_tray_shield_argb(size: usize, status_rgb: (u8, u8, u8)) -> Vec<u32> {
     const SRC_DIM: usize = 64;
     const SS: usize = 2;
     let s = size.max(16);
@@ -1697,7 +1697,16 @@ fn render_tray_shield_argb(size: usize, status_rgb: (u8, u8, u8)) -> Vec<u32> {
     pixels
 }
 
+#[cfg(not(target_os = "macos"))]
 pub use win_impl::{
+    SingleInstanceGuard, SingleInstanceOutcome, TrayHandle, acquire_single_instance,
+    apply_win11_round_corners, ensure_window_on_screen, minimize_window_smooth,
+    primary_work_area_logical, query_windows_reduce_motion, restore_window_if_minimized,
+    signal_existing_tray_instance, toggle_maximize_window_smooth,
+};
+
+#[cfg(target_os = "macos")]
+pub use crate::tray_macos::{
     SingleInstanceGuard, SingleInstanceOutcome, TrayHandle, acquire_single_instance,
     apply_win11_round_corners, ensure_window_on_screen, minimize_window_smooth,
     primary_work_area_logical, query_windows_reduce_motion, restore_window_if_minimized,
