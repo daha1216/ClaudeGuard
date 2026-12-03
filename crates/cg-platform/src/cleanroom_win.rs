@@ -139,6 +139,13 @@ pub fn mask_email(raw: &str) -> String {
 /// Redacts Windows user home prefix so raw usernames never appear in clean-room displays.
 pub fn redact_user_path(path: &Path, user_home: &Path) -> String {
     if let Ok(rel) = path.strip_prefix(user_home) {
+        #[cfg(target_os = "macos")]
+        {
+            let rel_posix = rel.to_string_lossy().replace('\\', "/");
+            if !rel_posix.to_ascii_lowercase().starts_with("appdata/") {
+                return format!("~/{rel_posix}");
+            }
+        }
         let rel_str = rel.to_string_lossy().replace('/', "\\");
         if let Some(rest) = strip_prefix_ci(&rel_str, r"AppData\Roaming\") {
             return format!(r"%APPDATA%\{rest}");

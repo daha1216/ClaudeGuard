@@ -718,7 +718,11 @@ fn format_hook_summary(claude_ok: bool, pwsh_ok: bool, vault_count: usize) -> St
         parts.push("Claude Code Pre-Prompt Hook 已就绪".to_string());
     }
     if pwsh_ok {
-        parts.push("PowerShell 包装器已注入".to_string());
+        parts.push(if cfg!(target_os = "macos") {
+            "zsh 门禁包装器已注入".to_string()
+        } else {
+            "PowerShell 包装器已注入".to_string()
+        });
     }
     if vault_count > 0 {
         parts.push(format!("{vault_count} 个主权仓已同步"));
