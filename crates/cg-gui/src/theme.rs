@@ -18,6 +18,18 @@ use std::path::PathBuf;
 /// All user-selectable [`ThemeMode`] options in display order.
 pub const THEME_MODES: [ThemeMode; 3] = [ThemeMode::Light, ThemeMode::Dark, ThemeMode::Auto];
 
+/// Primary UI sans-serif font family (`Segoe UI Variable Text` on Windows, native system font on macOS).
+#[cfg(target_os = "macos")]
+pub const UI_FONT_FAMILY: &str = ".SystemUIFont";
+#[cfg(not(target_os = "macos"))]
+pub const UI_FONT_FAMILY: &str = "Segoe UI Variable Text";
+
+/// Monospace font family (`Cascadia Mono` on Windows, `Menlo` on macOS).
+#[cfg(target_os = "macos")]
+pub const MONO_FONT_FAMILY: &str = "Menlo";
+#[cfg(not(target_os = "macos"))]
+pub const MONO_FONT_FAMILY: &str = "Cascadia Mono";
+
 /// Localized UI label for [`ThemeMode`].
 pub fn theme_mode_label(mode: ThemeMode) -> &'static str {
     match mode {

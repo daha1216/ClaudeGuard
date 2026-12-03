@@ -24,6 +24,8 @@ pub mod engine_runtime;
 pub mod feishu;
 pub mod hook_installer;
 pub mod ipc_pipe;
+#[cfg(target_os = "macos")]
+pub mod ipc_unix;
 pub mod journal;
 pub mod protocol;
 pub mod service_win;

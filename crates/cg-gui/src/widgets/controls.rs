@@ -29,7 +29,7 @@ pub fn tabular_features() -> FontFeatures {
 /// Monospace tabular-numeral `Div` wrapper for IP addresses, latency metrics, and timestamps.
 pub fn mono_tabular(text: impl Into<gpui::SharedString>) -> Div {
     div()
-        .font_family("Cascadia Mono")
+        .font_family(crate::theme::MONO_FONT_FAMILY)
         .font_features(tabular_features())
         .child(text.into())
 }
@@ -460,7 +460,7 @@ pub fn cc_badge(code: &str, p: &ThemePalette) -> Div {
         .bg(rgb(p.cc_pill_bg))
         .text_size(px(10.5))
         .font_weight(FontWeight::SEMIBOLD)
-        .font_family("Cascadia Mono")
+        .font_family(crate::theme::MONO_FONT_FAMILY)
         .text_color(rgb(p.cc_pill_text))
         .child(code.to_string())
 }
@@ -601,7 +601,7 @@ pub fn latency_pill(label: impl Into<gpui::SharedString>, p: &ThemePalette) -> D
         .border_color(rgb(p.inset_border))
         .text_size(px(10.5))
         .text_color(rgb(p.text_muted))
-        .font_family("Cascadia Mono")
+        .font_family(crate::theme::MONO_FONT_FAMILY)
         .font_features(tabular_features())
         .child(label.into())
 }

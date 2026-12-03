@@ -1239,6 +1239,12 @@ pub fn render_vaults_page(
                                 )
                                 .child({
                                     let ctrl_dir = ctrl.clone();
+                                    #[cfg(target_os = "macos")]
+                                    let vdir = format!(
+                                        "~/Library/Application Support/ClaudeGuard/Vaults/{}",
+                                        v.id
+                                    );
+                                    #[cfg(not(target_os = "macos"))]
                                     let vdir = format!(r"%LOCALAPPDATA%\ClaudeGuard\Vaults\{}", v.id);
                                     action_button(
                                         gpui::ElementId::Name(

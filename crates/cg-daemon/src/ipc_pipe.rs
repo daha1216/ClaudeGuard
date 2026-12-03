@@ -1261,7 +1261,12 @@ pub use win_impl::{
     build_pipe_security_attributes, send_request, PipeClient, PipeServer, SecurityDescriptorGuard,
 };
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub use crate::ipc_unix::{
+    build_pipe_security_attributes, send_request, PipeClient, PipeServer, SecurityDescriptorGuard,
+};
+
+#[cfg(not(any(windows, target_os = "macos")))]
 pub use stub_impl::{
     build_pipe_security_attributes, send_request, PipeClient, PipeServer, SecurityDescriptorGuard,
 };

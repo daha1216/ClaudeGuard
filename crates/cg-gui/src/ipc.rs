@@ -1167,7 +1167,7 @@ fn notify_daemon_shutdown_pipe_best_effort(pipe_name: &str) {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 fn request_timeout_ms(req: &PipeRequest) -> u64 {
     match req {
         PipeRequest::NotifySystemShutdown => 250,
@@ -1540,7 +1540,139 @@ fn exchange_named_pipe_with_timeout(
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn resolve_macos_socket_path(pipe_name: &str) -> std::path::PathBuf {
+    let trimmed = pipe_name.trim();
+    if trimmed.starts_with('/') {
+        return std::path::PathBuf::from(trimmed);
+    }
+    let tail = trimmed
+        .strip_prefix(r"\\.\pipe\")
+        .or_else(|| trimmed.strip_prefix(r"\\?\pipe\"))
+        .unwrap_or_else(|| trimmed.trim_start_matches(['\\', '/']));
+    let default_tail = DEFAULT_PIPE_NAME
+        .strip_prefix(r"\\.\pipe\")
+        .unwrap_or("ClaudeGuardV4");
+    let root_sock = std::path::Path::new("/var/run/claudeguard/claudeguard.sock");
+    let user_dir = std::env::var("HOME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|home| {
+            std::path::PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("ClaudeGuard")
+                .join("run")
+        })
+        .unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("claudeguard-run-{}", unsafe { libc::geteuid() }))
+        });
+    if tail.is_empty() || tail.eq_ignore_ascii_case(default_tail) {
+        if root_sock.exists() {
+            return root_sock.to_path_buf();
+        }
+        return user_dir.join("claudeguard.sock");
+    }
+    let stem: String = tail
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    user_dir.join(format!("{stem}.sock"))
+}
+
+#[cfg(target_os = "macos")]
+fn exchange_named_pipe(
+    pipe_name: &str,
+    req: &PipeRequest,
+) -> Result<PipeResponse, TransportError> {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::UnixStream;
+    use std::time::Duration;
+
+    if !pipe_name.trim().starts_with('/') {
+        validate_pipe_name(pipe_name)?;
+    }
+    let socket_path = resolve_macos_socket_path(pipe_name);
+    let mut stream = UnixStream::connect(&socket_path).map_err(|e| {
+        TransportError::DaemonOffline(format!(
+            "无法连接守护服务（{}）：{e}",
+            socket_path.display()
+        ))
+    })?;
+
+    // Verify server peer UID (root LaunchDaemon or current user console daemon).
+    let mut peer_uid: libc::uid_t = 0;
+    let mut peer_gid: libc::gid_t = 0;
+    let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut peer_uid, &mut peer_gid) };
+    let my_uid = unsafe { libc::geteuid() };
+    if rc != 0 || (peer_uid != 0 && peer_uid != my_uid) {
+        return Err(TransportError::DaemonOffline(
+            "安全拦截：守护进程套接字属主身份校验失败".into(),
+        ));
+    }
+
+    let timeout_ms = request_timeout_ms(req);
+    let timeout = Duration::from_millis(timeout_ms);
+    let _ = stream.set_read_timeout(Some(timeout));
+    let _ = stream.set_write_timeout(Some(timeout));
+
+    let frame = crate::protocol::encode_frame(req)
+        .map_err(|e| TransportError::Protocol(e.to_string()))?;
+    stream.write_all(&frame).map_err(|e| {
+        if matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ) {
+            TransportError::Timeout(format!("发送请求超时（>{timeout_ms}ms）"))
+        } else {
+            TransportError::DaemonOffline(format!("写入守护服务失败：{e}"))
+        }
+    })?;
+
+    let mut len_buf = [0u8; 4];
+    stream.read_exact(&mut len_buf).map_err(|e| {
+        if matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ) {
+            TransportError::Timeout(format!("等待守护服务响应超时（>{timeout_ms}ms）"))
+        } else {
+            TransportError::DaemonOffline(format!("读取守护服务响应头失败：{e}"))
+        }
+    })?;
+    let payload_len = u32::from_le_bytes(len_buf) as usize;
+    if payload_len == 0 || payload_len > crate::protocol::MAX_FRAME_BYTES {
+        return Err(TransportError::Protocol(format!(
+            "响应帧长度非法：{payload_len}"
+        )));
+    }
+    let mut resp_frame = Vec::with_capacity(4 + payload_len);
+    resp_frame.extend_from_slice(&len_buf);
+    resp_frame.resize(4 + payload_len, 0);
+    stream.read_exact(&mut resp_frame[4..]).map_err(|e| {
+        if matches!(
+            e.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        ) {
+            TransportError::Timeout(format!("读取守护服务响应体超时（>{timeout_ms}ms）"))
+        } else {
+            TransportError::DaemonOffline(format!("读取守护服务响应体失败：{e}"))
+        }
+    })?;
+    let resp = crate::protocol::decode_frame::<PipeResponse>(&resp_frame)
+        .map_err(|e| TransportError::Protocol(e.to_string()))?;
+    Ok(resp)
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn exchange_named_pipe(
     pipe_name: &str,
     _req: &PipeRequest,

@@ -237,7 +237,7 @@ impl DaemonRuntime {
 
         let initial_wsl_srv = if config.enable_background_loop {
             let init_snap = coordinator.snapshot();
-            if init_snap.config.wsl_bridge_enabled {
+            if !cfg!(target_os = "macos") && init_snap.config.wsl_bridge_enabled {
                 let token_dir = crate::hook_installer::resolve_interactive_user_home();
                 match crate::wsl_bridge::WslBridgeServer::start_with_mode(
                     coordinator.clone(),

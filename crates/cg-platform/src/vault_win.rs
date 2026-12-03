@@ -148,6 +148,10 @@ pub fn ensure_no_reparse_points_chain(path: &Path) -> Result<(), String> {
         match std::fs::symlink_metadata(&cur) {
             Ok(meta) => {
                 if meta.file_type().is_symlink() {
+                    #[cfg(target_os = "macos")]
+                    if crate::macos::path_guard::is_macos_system_root_symlink(&cur) {
+                        continue;
+                    }
                     return Err(format!(
                         "安全拦截：检测到符号链接路径（{}），已拒绝操作",
                         cur.display()
@@ -191,6 +195,10 @@ pub fn safe_create_dir_all_no_reparse(path: &Path) -> Result<(), String> {
         match std::fs::symlink_metadata(&cur) {
             Ok(meta) => {
                 if is_reparse_or_symlink(&meta) {
+                    #[cfg(target_os = "macos")]
+                    if crate::macos::path_guard::is_macos_system_root_symlink(&cur) {
+                        continue;
+                    }
                     return Err(format!(
                         "安全拦截：目录链路中检测到重解析点（{}）",
                         cur.display()
