@@ -35,7 +35,12 @@ if command -v pfctl >/dev/null 2>&1; then
   fi
 fi
 
-# 4. Quit GUI if running
+# 4. Quit GUI and remove login LaunchAgent if installed
+GUI_PLIST="${HOME}/Library/LaunchAgents/com.claudeguard.gui.plist"
+if [[ -f "${GUI_PLIST}" ]]; then
+  /bin/launchctl bootout "gui/$(id -u)/com.claudeguard.gui" 2>/dev/null || true
+  rm -f "${GUI_PLIST}"
+fi
 pkill -x claudeguard-gui 2>/dev/null || true
 
 # 5. Remove /Applications/ClaudeGuard.app
