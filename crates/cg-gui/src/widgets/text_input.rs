@@ -1264,7 +1264,7 @@ impl Render for DraftTextInput {
                 palette: p,
             });
         if self.monospace {
-            box_div = box_div.font_family("Cascadia Mono");
+            box_div = box_div.font_family(crate::theme::MONO_FONT_FAMILY);
         }
 
         let animated_box = box_div.with_spring(

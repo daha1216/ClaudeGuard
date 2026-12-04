@@ -2061,9 +2061,11 @@ pub fn render_overview(
                                     .truncate()
                                     .text_size(px(11.5))
                                     .text_color(rgb(p.text_secondary))
-                                    .child(
-                                        "终端命令行（Claude Code / PowerShell）尚未开启每次提问前自动防封检查",
-                                    ),
+                                    .child(if cfg!(target_os = "macos") {
+                                        "终端命令行（Claude Code / zsh）尚未开启每次提问前自动防封检查"
+                                    } else {
+                                        "终端命令行（Claude Code / PowerShell）尚未开启每次提问前自动防封检查"
+                                    }),
                             ),
                     )
                     .child(
@@ -2100,7 +2102,11 @@ pub fn render_overview(
                                                         install_pwsh_profile: true,
                                                         sync_all_vaults: true,
                                                     },
-                                                    Some("已为终端 Claude Code 与 PowerShell 开启防封保护"),
+                                                    Some(if cfg!(target_os = "macos") {
+                                                        "已为终端 Claude Code 与 zsh 开启防封保护"
+                                                    } else {
+                                                        "已为终端 Claude Code 与 PowerShell 开启防封保护"
+                                                    }),
                                                     cx,
                                                 );
                                             });

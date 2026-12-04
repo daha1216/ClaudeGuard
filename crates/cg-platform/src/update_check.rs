@@ -14,6 +14,22 @@ use crate::traits::{PlatformError, PlatformResult};
 
 /// Official ClaudeGuard repository for self-update checks.
 pub const CLAUDEGUARD_REPO: &str = "daha1216/ClaudeGuard";
+
+/// Preferred release asset suffixes for the current host OS and architecture.
+pub fn claudeguard_preferred_exts() -> &'static [&'static str] {
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        &["-macos-arm64.dmg", ".dmg"]
+    }
+    #[cfg(all(target_os = "macos", target_arch = "x86_64"))]
+    {
+        &["-macos-x86_64.dmg", ".dmg"]
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        &["-setup.exe", ".exe"]
+    }
+}
 /// Upstream `antigravity-proxy` injector repository.
 pub const ANTIGRAVITY_PROXY_REPO: &str = "yuaotian/antigravity-proxy";
 /// Upstream `antigravity-desktop-cn` Chinese localization repository.
@@ -1808,7 +1824,7 @@ where
     next.installed_version = Some(cur.clone());
     next.checked_at = Some(now_secs);
 
-    match fetcher(CLAUDEGUARD_REPO, &["-setup.exe", ".exe"]) {
+    match fetcher(CLAUDEGUARD_REPO, claudeguard_preferred_exts()) {
         Ok(rel) => {
             next.latest_version = Some(rel.version.clone());
             next.release_url = (!rel.html_url.is_empty()).then_some(rel.html_url);
@@ -2132,7 +2148,7 @@ pub fn check_all_updates_full(
                     fetch_github_latest_release(
                         route,
                         CLAUDEGUARD_REPO,
-                        &["-setup.exe", ".exe"],
+                        claudeguard_preferred_exts(),
                         DEFAULT_UPDATE_CHECK_TIMEOUT,
                     )
                 }),

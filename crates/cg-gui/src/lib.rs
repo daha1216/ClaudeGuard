@@ -7,6 +7,8 @@ pub mod motion;
 pub mod protocol;
 pub mod state;
 pub mod theme;
+#[cfg(target_os = "macos")]
+pub mod tray_macos;
 pub mod tray_win;
 pub mod views;
 pub mod widgets;

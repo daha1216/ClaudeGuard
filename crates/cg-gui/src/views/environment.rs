@@ -185,7 +185,11 @@ pub fn render_environment_page(
             .child(
                 subtab_item(
                     "env-tab-hooks",
-                    "CLI 门禁 & WSL2",
+                    if cfg!(target_os = "macos") {
+                        "CLI 门禁"
+                    } else {
+                        "CLI 门禁 & WSL2"
+                    },
                     tab == EnvSubTab::HooksWsl,
                     hooks_alert.then_some(p.badge_warn.dot),
                     None,
@@ -260,7 +264,7 @@ pub fn render_environment_page(
                     .border_1()
                     .border_color(rgb(p.card_border))
                     .text_size(px(10.5))
-                    .font_family("Cascadia Mono")
+                    .font_family(crate::theme::MONO_FONT_FAMILY)
                     .text_color(rgb(if on { p.badge_pass.text } else { p.text_muted }))
                     .child(format!("{} {label}", if on { "●" } else { "○" }))
             };
@@ -1014,7 +1018,11 @@ pub fn render_environment_page(
                         .child(
                             switch_row_gated(
                                 "env-tz-sw",
-                                "同步 Windows 系统时区",
+                                if cfg!(target_os = "macos") {
+                                    "同步 macOS 系统时区"
+                                } else {
+                                    "同步 Windows 系统时区"
+                                },
                                 "对齐出口时调整系统时区；首次自动备份，撤防或退出无损还原",
                                 env_align_tz_on,
                                 can_act,
@@ -1037,7 +1045,11 @@ pub fn render_environment_page(
                         )
                         .child(switch_row_gated(
                             "env-loc-sw",
-                            "同步 Windows 默认位置",
+                            if cfg!(target_os = "macos") {
+                                "同步系统默认位置"
+                            } else {
+                                "同步 Windows 默认位置"
+                            },
                             "对齐出口时同步系统默认坐标，撤防或退出同样无损还原",
                             env_align_loc_on,
                             can_act,
@@ -2144,7 +2156,11 @@ pub fn render_environment_page(
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(p.text_primary))
-                                        .child("终端命令行防封保护（Claude Code / PowerShell）"),
+                                        .child(if cfg!(target_os = "macos") {
+                                            "终端命令行防封保护（Claude Code / zsh）"
+                                        } else {
+                                            "终端命令行防封保护（Claude Code / PowerShell）"
+                                        }),
                                 )
                                 .child(tone_tag(
                                     if hooks.claude_code_hook_installed {
@@ -2182,7 +2198,11 @@ pub fn render_environment_page(
                                     p,
                                 ))
                                 .child(ag_diag_tile(
-                                    "PowerShell 包装 & 统计",
+                                    if cfg!(target_os = "macos") {
+                                        "zsh 包装 & 统计"
+                                    } else {
+                                        "PowerShell 包装 & 统计"
+                                    },
                                     if hooks.pwsh_profile_wrapped {
                                         "已包裹".into()
                                     } else {
@@ -2294,7 +2314,11 @@ pub fn render_environment_page(
                                                     install_pwsh_profile: true,
                                                     sync_all_vaults: true,
                                                 },
-                                                Some("已完成 Claude Code & PowerShell 门禁一键接入"),
+                                                Some(if cfg!(target_os = "macos") {
+                                                    "已完成 Claude Code & zsh 门禁一键接入"
+                                                } else {
+                                                    "已完成 Claude Code & PowerShell 门禁一键接入"
+                                                }),
                                                 cx,
                                             );
                                         });

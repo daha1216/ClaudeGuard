@@ -30,7 +30,8 @@ use crate::tray_win::{
     HotkeyRegistrationReport, LogicalRect, SingleInstanceOutcome, TrayChannel, TrayEvent,
     TrayHandle, TrayTone, TrayVaultMenuItem, acquire_single_instance, apply_win11_round_corners,
     compute_hud_bounds, ensure_window_on_screen, minimize_window_smooth, primary_work_area_logical,
-    restore_window_if_minimized, signal_existing_tray_instance, toggle_maximize_window_smooth,
+    restore_window_if_minimized, set_dock_icon_visible, signal_existing_tray_instance,
+    toggle_maximize_window_smooth,
 };
 use crate::views;
 use crate::widgets::controls::{
@@ -1231,49 +1232,91 @@ impl AppController {
 
     pub fn open_path_in_explorer_async(&mut self, path: String, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
-            let res = cx
+            let res: Result<(), String> = cx
                 .background_executor()
                 .spawn(async move {
-                    let expanded = expand_windows_env_vars(path.trim().trim_matches('"'));
-                    let clean_path = expanded.replace('/', "\\");
-                    if clean_path.is_empty()
-                        || clean_path.chars().any(|c| c.is_control() || c == '"')
+                    #[cfg(target_os = "macos")]
                     {
-                        return Err("路径无效，无法在资源管理器中定位".to_string());
-                    }
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::CommandExt;
-                        let target_path = std::path::Path::new(&clean_path);
-                        let mut cmd = std::process::Command::new("explorer.exe");
-                        if target_path.is_dir() {
-                            cmd.raw_arg(format!("\"{clean_path}\""));
-                        } else if target_path.is_file() {
-                            cmd.raw_arg(format!("/select,\"{clean_path}\""));
+                        let trimmed = path.trim().trim_matches('"');
+                        if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c == '"')
+                        {
+                            return Err("路径无效，无法在访达中定位".to_string());
+                        }
+                        let resolved = if let Some(rest) = trimmed.strip_prefix("~/") {
+                            let home = std::env::var("HOME").unwrap_or_default();
+                            std::path::PathBuf::from(home).join(rest)
                         } else {
-                            let mut anc = target_path.parent();
+                            std::path::PathBuf::from(trimmed)
+                        };
+                        let mut cmd = std::process::Command::new("/usr/bin/open");
+                        if resolved.is_file() {
+                            cmd.arg("-R").arg(&resolved);
+                        } else if resolved.is_dir() {
+                            cmd.arg(&resolved);
+                        } else {
+                            let mut anc = resolved.parent();
                             let mut existing_dir = None;
                             while let Some(dir) = anc {
                                 if dir.is_dir() {
-                                    existing_dir = Some(dir.to_string_lossy().into_owned());
+                                    existing_dir = Some(dir.to_path_buf());
                                     break;
                                 }
                                 anc = dir.parent();
                             }
-                            if let Some(dir_str) = existing_dir {
-                                cmd.raw_arg(format!("\"{dir_str}\""));
+                            if let Some(dir) = existing_dir {
+                                cmd.arg(dir);
                             } else {
-                                return Err(format!("目标路径尚不存在：{clean_path}"));
+                                return Err(format!("目标路径尚不存在：{}", resolved.display()));
                             }
                         }
-                        cmd.spawn()
+                        return cmd
+                            .spawn()
                             .map(|_| ())
-                            .map_err(|e| format!("无法打开资源管理器：{e}"))
+                            .map_err(|e| format!("无法打开访达：{e}"));
                     }
-                    #[cfg(not(windows))]
+                    #[cfg(not(target_os = "macos"))]
                     {
-                        let _ = clean_path;
-                        Err("仅 Windows 支持在资源管理器中定位文件".to_string())
+                        let expanded = expand_windows_env_vars(path.trim().trim_matches('"'));
+                        let clean_path = expanded.replace('/', "\\");
+                        if clean_path.is_empty()
+                            || clean_path.chars().any(|c| c.is_control() || c == '"')
+                        {
+                            return Err("路径无效，无法在资源管理器中定位".to_string());
+                        }
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            let target_path = std::path::Path::new(&clean_path);
+                            let mut cmd = std::process::Command::new("explorer.exe");
+                            if target_path.is_dir() {
+                                cmd.raw_arg(format!("\"{clean_path}\""));
+                            } else if target_path.is_file() {
+                                cmd.raw_arg(format!("/select,\"{clean_path}\""));
+                            } else {
+                                let mut anc = target_path.parent();
+                                let mut existing_dir = None;
+                                while let Some(dir) = anc {
+                                    if dir.is_dir() {
+                                        existing_dir = Some(dir.to_string_lossy().into_owned());
+                                        break;
+                                    }
+                                    anc = dir.parent();
+                                }
+                                if let Some(dir_str) = existing_dir {
+                                    cmd.raw_arg(format!("\"{dir_str}\""));
+                                } else {
+                                    return Err(format!("目标路径尚不存在：{clean_path}"));
+                                }
+                            }
+                            cmd.spawn()
+                                .map(|_| ())
+                                .map_err(|e| format!("无法打开资源管理器：{e}"))
+                        }
+                        #[cfg(not(windows))]
+                        {
+                            let _ = clean_path;
+                            Err("当前平台暂不支持在文件管理器中定位".to_string())
+                        }
                     }
                 })
                 .await;
@@ -3514,6 +3557,7 @@ pub fn toggle_hud_window(ctrl: Entity<AppController>, cx: &mut App) {
 
 /// Opens or focuses Mode B Wide Bento Main Console (`1020x700`, auto-clamped to DPI work area).
 pub fn open_console_window(ctrl: Entity<AppController>, cx: &mut App) {
+    set_dock_icon_visible(true);
     let existing = ctrl.read(cx).console_window;
     if let Some(handle) = existing
         && handle
@@ -3566,7 +3610,8 @@ pub fn open_console_window(ctrl: Entity<AppController>, cx: &mut App) {
             titlebar: Some(TitlebarOptions {
                 title: Some("ClaudeGuard".into()),
                 appears_transparent: true,
-                ..Default::default()
+                traffic_light_position: cfg!(target_os = "macos")
+                    .then_some(point(px(18.), px(24.))),
             }),
             kind: WindowKind::Normal,
             is_resizable: true,
@@ -3709,7 +3754,7 @@ impl Render for HudWindowView {
             .bg(rgb(p.frame_bg))
             .border_1()
             .border_color(rgb(p.frame_border))
-            .font_family("Segoe UI Variable Text")
+            .font_family(crate::theme::UI_FONT_FAMILY)
             .text_color(rgb(p.text_primary))
             .child(
                 div()
@@ -4027,6 +4072,8 @@ impl ConsoleWindowView {
                     }
                 });
                 cx.quit();
+            } else {
+                set_dock_icon_visible(false);
             }
             true
         });
@@ -4511,7 +4558,7 @@ impl Render for ConsoleWindowView {
             .bg(rgb(p.frame_bg))
             .border_1()
             .border_color(rgb(p.frame_border))
-            .font_family("Segoe UI Variable Text")
+            .font_family(crate::theme::UI_FONT_FAMILY)
             .text_color(rgb(p.text_primary))
             .px(px(18.))
             .pt(px(14.))
@@ -4856,12 +4903,17 @@ fn render_ceramic_header(
         .px(px(2.))
         .gap(px(10.));
 
-    // Left: Sculpted 28px Optical Prism Sanctuary Brand Mark + Policy selector
+    // Left: Sculpted Optical Prism Sanctuary Brand Mark + Policy selector
+    let brand_size = if cfg!(target_os = "macos") {
+        22.0
+    } else {
+        28.0
+    };
     let brand_emblem = if tripped {
         div()
-            .w(px(28.))
-            .h(px(28.))
-            .rounded(px(8.5))
+            .w(px(brand_size))
+            .h(px(brand_size))
+            .rounded(px(if cfg!(target_os = "macos") { 6.5 } else { 8.5 }))
             .bg(rgba(p.badge_fail.bg))
             .border_1()
             .border_color(rgba(p.hero_tripped.border))
@@ -4870,16 +4922,21 @@ fn render_ceramic_header(
             .justify_center()
             .child(ui_icon(
                 "icons/ui/shield_alert.svg",
-                15.5,
+                if cfg!(target_os = "macos") {
+                    13.0
+                } else {
+                    15.5
+                },
                 p.badge_fail.text,
             ))
     } else {
-        brand_mark(28.0, p.is_dark)
+        brand_mark(brand_size, p.is_dark)
     };
     let mut left_group = div()
         .flex()
         .items_center()
-        .gap(px(9.))
+        .when(cfg!(target_os = "macos"), |d| d.pl(px(72.)))
+        .gap(px(8.))
         .child(brand_emblem)
         .child(
             div()
@@ -4888,6 +4945,9 @@ fn render_ceramic_header(
                 .text_color(rgb(p.text_primary))
                 .child("ClaudeGuard"),
         )
+        .when(cfg!(target_os = "macos"), |d| {
+            d.child(div().w(px(1.)).h(px(14.)).bg(rgb(p.card_border)).mx(px(3.)))
+        })
         .child(
             div()
                 .id("header-policy-select")
@@ -5303,69 +5363,73 @@ fn render_ceramic_header(
                             }),
                         ),
                 )
-                .child(div().w(px(1.)).h(px(14.)).bg(rgb(p.card_border)).mx(px(2.)))
-                .child(
-                    win_ctrl_btn("win-min", "icons/ui/win_min.svg", false, p)
-                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_mouse_up(
-                            MouseButton::Left,
-                            cx.listener(|_, _, window, cx| {
-                                cx.stop_propagation();
-                                if !minimize_window_smooth("ClaudeGuard") {
-                                    window.minimize_window();
-                                }
-                            }),
-                        ),
-                )
-                .child(
-                    win_ctrl_btn(
-                        "win-max",
-                        if is_maximized {
-                            "icons/ui/win_restore.svg"
-                        } else {
-                            "icons/ui/win_max.svg"
-                        },
-                        false,
-                        p,
-                    )
-                    .window_control_area(WindowControlArea::Max)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(|_, _, window, cx| {
-                            cx.stop_propagation();
-                            if !toggle_maximize_window_smooth("ClaudeGuard") {
-                                window.zoom_window();
-                            }
-                        }),
-                    ),
-                )
-                .child(
-                    win_ctrl_btn("win-close", "icons/ui/close.svg", true, p).on_mouse_up(
-                        MouseButton::Left,
-                        cx.listener(move |_, _, window, cx| {
-                            let (close_to_tray, has_tray) = {
-                                let r = ctrl_close.read(cx);
-                                let ctt = r
-                                    .snapshot
-                                    .as_ref()
-                                    .map(|s| s.config.close_to_tray)
-                                    .unwrap_or(true);
-                                (ctt, r.tray.is_some())
-                            };
-                            ctrl_close.update(cx, |c, _| c.console_window = None);
-                            window.remove_window();
-                            if !close_to_tray || !has_tray {
-                                ctrl_close.update(cx, |c, _| {
-                                    if let Some(mut tray) = c.tray.take() {
-                                        tray.shutdown();
+                .when(!cfg!(target_os = "macos"), |d| {
+                    d.child(div().w(px(1.)).h(px(14.)).bg(rgb(p.card_border)).mx(px(2.)))
+                        .child(
+                            win_ctrl_btn("win-min", "icons/ui/win_min.svg", false, p)
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_mouse_up(
+                                    MouseButton::Left,
+                                    cx.listener(|_, _, window, cx| {
+                                        cx.stop_propagation();
+                                        if !minimize_window_smooth("ClaudeGuard") {
+                                            window.minimize_window();
+                                        }
+                                    }),
+                                ),
+                        )
+                        .child(
+                            win_ctrl_btn(
+                                "win-max",
+                                if is_maximized {
+                                    "icons/ui/win_restore.svg"
+                                } else {
+                                    "icons/ui/win_max.svg"
+                                },
+                                false,
+                                p,
+                            )
+                            .window_control_area(WindowControlArea::Max)
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(|_, _, window, cx| {
+                                    cx.stop_propagation();
+                                    if !toggle_maximize_window_smooth("ClaudeGuard") {
+                                        window.zoom_window();
                                     }
-                                });
-                                cx.quit();
-                            }
-                        }),
-                    ),
-                ),
+                                }),
+                            ),
+                        )
+                        .child(
+                            win_ctrl_btn("win-close", "icons/ui/close.svg", true, p).on_mouse_up(
+                                MouseButton::Left,
+                                cx.listener(move |_, _, window, cx| {
+                                    let (close_to_tray, has_tray) = {
+                                        let r = ctrl_close.read(cx);
+                                        let ctt = r
+                                            .snapshot
+                                            .as_ref()
+                                            .map(|s| s.config.close_to_tray)
+                                            .unwrap_or(true);
+                                        (ctt, r.tray.is_some())
+                                    };
+                                    ctrl_close.update(cx, |c, _| c.console_window = None);
+                                    window.remove_window();
+                                    if !close_to_tray || !has_tray {
+                                        ctrl_close.update(cx, |c, _| {
+                                            if let Some(mut tray) = c.tray.take() {
+                                                tray.shutdown();
+                                            }
+                                        });
+                                        cx.quit();
+                                    } else {
+                                        set_dock_icon_visible(false);
+                                    }
+                                }),
+                            ),
+                        )
+                }),
         );
     header
 }
@@ -6080,11 +6144,14 @@ pub fn run(args: LaunchArgs) {
             .detach();
 
             if args.start_hud {
+                set_dock_icon_visible(false);
                 open_hud_window(ctrl.clone(), cx);
-            } else if !args.start_in_tray {
+            } else if args.start_in_tray {
+                set_dock_icon_visible(false);
+            } else {
                 open_console_window(ctrl.clone(), cx);
+                cx.activate(true);
             }
-            cx.activate(true);
         });
 }
 

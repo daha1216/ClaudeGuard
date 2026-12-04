@@ -366,7 +366,7 @@ pub fn render_audit_page(
                                         .border_1()
                                         .border_color(rgb(palette_for_list.card_border))
                                         .text_size(px(10.))
-                                        .font_family("Cascadia Mono")
+                                        .font_family(crate::theme::MONO_FONT_FAMILY)
                                         .text_color(rgb(palette_for_list.text_secondary))
                                         .child(entry.category.clone()),
                                 )

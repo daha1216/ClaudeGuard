@@ -483,6 +483,12 @@ pub trait PlatformDriver: Send + Sync {
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UnsupportedFirewallEngine;
 
+impl UnsupportedFirewallEngine {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
 impl FirewallEngine for UnsupportedFirewallEngine {
     fn engine_name(&self) -> &'static str {
         "unsupported"

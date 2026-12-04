@@ -705,11 +705,17 @@ pub fn render_breaker_page(
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(rgb(p.text_primary))
-                                            .child("WFP 内核过滤引擎 (0ms 防抢跑)"),
+                                            .child(if cfg!(target_os = "macos") {
+                                                "PF 内核防火墙引擎 (com.claudeguard)"
+                                            } else {
+                                                "WFP 内核过滤引擎 (0ms 防抢跑)"
+                                            }),
                                     )
                                     .child(tone_tag(
                                         if wfp.sublayer_registered && wfp.dynamic_session_open {
                                             format!("动态子层就绪 · {} 条规则", wfp.active_filter_count)
+                                        } else if cfg!(target_os = "macos") {
+                                            "macOS PF 动态锚点".into()
                                         } else {
                                             "待激活 / COM 兼容".into()
                                         },

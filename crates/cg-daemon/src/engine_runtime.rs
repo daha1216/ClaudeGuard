@@ -720,13 +720,14 @@ impl RealEngineActor {
         let timeline_path = data_dir.join(TIMELINE_FILE);
         let timeline = TimelineAggregator::load_from(&timeline_path, BUCKETS_48);
         let caps = driver.capabilities();
+        let firewall_supported = caps.app_quarantine || caps.global_cut;
 
-        let mut engine = EngineState::new(cfg, caps.app_quarantine, caps.global_cut, now);
+        let mut engine = EngineState::new(cfg, firewall_supported, caps.global_cut, now);
         engine.timeline = timeline;
 
         let disarmed_reason = disarm::read_disarmed(&data_dir).ok().flatten();
         if disarmed_reason.is_some() {
-            if caps.app_quarantine {
+            if firewall_supported {
                 clear_all_claudeguard_firewall_state(&*driver);
             }
             let _ = diagnostics::rollback_env_alignment(&data_dir);
@@ -1661,6 +1662,14 @@ impl RealEngineActor {
     }
 
     fn reconcile_wsl_bridge_runtime(&mut self, now: u64) {
+        if cfg!(target_os = "macos") {
+            self.wsl_bridge = crate::protocol::WslBridgeStatus {
+                enabled: false,
+                summary: "macOS 无需 WSL2 桥接".into(),
+                ..Default::default()
+            };
+            return;
+        }
         if !self.manage_wsl_runtime {
             self.wsl_bridge.enabled = self.engine.config.wsl_bridge_enabled;
             return;
@@ -2667,7 +2676,8 @@ impl RealEngineActor {
             .is_some_and(|tx| tx.kind == PendingTxKind::StoppingRestore);
 
         let heal = journal::heal_offline(&self.journal, &*self.recovery_executor);
-        if self.driver.capabilities().app_quarantine {
+        let caps = self.driver.capabilities();
+        if caps.app_quarantine || caps.global_cut {
             clear_all_claudeguard_firewall_state(&*self.driver);
             self.leak_shield = LeakShieldStatus::default();
         }
@@ -3737,7 +3747,8 @@ impl RealEngineActor {
                 }
             }
             PipeRequest::SyncLeakShield => {
-                if !self.driver.capabilities().app_quarantine {
+                let caps = self.driver.capabilities();
+                if !(caps.app_quarantine || caps.global_cut) {
                     let _ = reply.send(PipeResponse::Error {
                         code: ErrorCode::Unsupported,
                         message: "当前平台不支持防火墙防泄露护盾规则".into(),

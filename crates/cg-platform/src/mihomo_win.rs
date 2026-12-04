@@ -296,8 +296,15 @@ pub(crate) fn candidate_config_paths_for_homes(homes: &[PathBuf]) -> Vec<PathBuf
     for home in homes {
         let roaming = home.join("AppData").join("Roaming");
         let local = home.join("AppData").join("Local");
+        #[cfg(target_os = "macos")]
+        let mac_support = home.join("Library").join("Application Support");
 
-        for app_base in [&roaming, &local] {
+        #[cfg(target_os = "macos")]
+        let app_bases = [&mac_support, &roaming, &local];
+        #[cfg(not(target_os = "macos"))]
+        let app_bases = [&roaming, &local];
+
+        for app_base in app_bases {
             paths.push(
                 app_base
                     .join("io.github.clash-verge-rev.clash-verge-rev")

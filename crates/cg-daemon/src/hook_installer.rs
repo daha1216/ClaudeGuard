@@ -52,7 +52,23 @@ pub fn resolve_cli_exe_path() -> PathBuf {
             }
         }
     }
+    #[cfg(target_os = "macos")]
+    {
+        return PathBuf::from("/Applications/ClaudeGuard.app/Contents/MacOS/claudeguard-cli");
+    }
+    #[cfg(not(target_os = "macos"))]
     PathBuf::from(r"C:\Program Files\ClaudeGuard\claudeguard-cli.exe")
+}
+
+fn env_user_home_os() -> Option<std::ffi::OsString> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::var_os("USERPROFILE")
+    }
 }
 
 /// Resolves the active interactive user's home directory (Session-0 safe).
@@ -61,7 +77,7 @@ pub fn resolve_interactive_user_home() -> Option<PathBuf> {
         .into_iter()
         .next()
         .or_else(|| {
-            std::env::var_os("USERPROFILE")
+            env_user_home_os()
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         })
@@ -147,10 +163,17 @@ fn read_interactive_personal_folder_raw(_user_home: &Path) -> Option<String> {
 /// Returns the default PowerShell 7 `$PROFILE.CurrentUserAllHosts` path under `user_home`
 /// (honoring Windows OneDrive Known Folder Redirection when active).
 pub fn default_pwsh_profile_path(user_home: &Path) -> PathBuf {
-    let raw_personal = read_interactive_personal_folder_raw(user_home);
-    resolve_documents_dir_from_personal(user_home, raw_personal.as_deref())
-        .join("PowerShell")
-        .join("profile.ps1")
+    #[cfg(target_os = "macos")]
+    {
+        return crate::hook_installer_macos::default_zshrc_path(user_home);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let raw_personal = read_interactive_personal_folder_raw(user_home);
+        resolve_documents_dir_from_personal(user_home, raw_personal.as_deref())
+            .join("PowerShell")
+            .join("profile.ps1")
+    }
 }
 
 /// Returns the default Claude Code `settings.json` path under `user_home`.
@@ -445,6 +468,10 @@ pub fn merge_pwsh_profile_text(existing: &str, cli_exe: &Path, install: bool) ->
 
 /// Checks whether a PowerShell `$PROFILE` file currently contains the ClaudeGuard wrapper block.
 pub fn is_pwsh_profile_wrapped(profile_path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    if profile_path.file_name().and_then(|n| n.to_str()) == Some(".zshrc") {
+        return crate::hook_installer_macos::is_zshrc_wrapped(profile_path);
+    }
     let Ok(raw) = std::fs::read_to_string(profile_path) else {
         return false;
     };
@@ -453,6 +480,10 @@ pub fn is_pwsh_profile_wrapped(profile_path: &Path) -> bool {
 
 /// Idempotently injects or removes the ClaudeGuard wrapper block in `profile_path`.
 pub fn sync_pwsh_profile(profile_path: &Path, cli_exe: &Path, install: bool) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    if profile_path.file_name().and_then(|n| n.to_str()) == Some(".zshrc") {
+        return crate::hook_installer_macos::sync_macos_zsh_profile(profile_path, cli_exe, install);
+    }
     vault_win::ensure_no_reparse_points_chain(profile_path)?;
     if let Some(parent) = profile_path.parent() {
         vault_win::safe_create_dir_all_no_reparse(parent)?;
@@ -635,11 +666,7 @@ pub fn configure_cli_hooks_in(
 /// Derives the Sovereign Vaults root directory (`<user_home>\AppData\Local\ClaudeGuard\Vaults`)
 /// for an interactive user profile so Session-0 `LocalSystem` never writes into `systemprofile`.
 pub fn vaults_root_for_user(user_home: &Path) -> PathBuf {
-    user_home
-        .join("AppData")
-        .join("Local")
-        .join("ClaudeGuard")
-        .join("Vaults")
+    vault_win::vaults_root_for_user_home(user_home)
 }
 
 /// Production hook configurator targeting the active interactive user home & user vaults root.
@@ -692,7 +719,11 @@ fn format_hook_summary(claude_ok: bool, pwsh_ok: bool, vault_count: usize) -> St
         parts.push("Claude Code Pre-Prompt Hook 已就绪".to_string());
     }
     if pwsh_ok {
-        parts.push("PowerShell 包装器已注入".to_string());
+        parts.push(if cfg!(target_os = "macos") {
+            "zsh 门禁包装器已注入".to_string()
+        } else {
+            "PowerShell 包装器已注入".to_string()
+        });
     }
     if vault_count > 0 {
         parts.push(format!("{vault_count} 个主权仓已同步"));
@@ -738,7 +769,7 @@ pub fn read_public_hook_policy_in(dir: &Path) -> Option<PublicHookPolicy> {
 
 /// Reads the current user's `.claudeguard-hook-policy.json` from `USERPROFILE` or interactive user home.
 pub fn read_public_hook_policy() -> Option<PublicHookPolicy> {
-    if let Some(up) = std::env::var_os("USERPROFILE")
+    if let Some(up) = env_user_home_os()
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
     {
@@ -899,6 +930,8 @@ fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("原子替换 {} 失败：{}", target.display(), e.error))?;
     #[cfg(windows)]
     ensure_interactive_user_modify_dacl_if_service(target);
+    #[cfg(target_os = "macos")]
+    cg_platform::macos::path_guard::restore_macos_user_ownership_if_root(target);
     Ok(())
 }
 

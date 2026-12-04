@@ -61,6 +61,10 @@ pub fn has_reparse_point_in_chain(path: &Path) -> bool {
         }
         if let Ok(meta) = std::fs::symlink_metadata(anc) {
             if is_reparse_point_metadata(&meta) {
+                #[cfg(target_os = "macos")]
+                if cg_platform::macos::path_guard::is_macos_system_root_symlink(anc) {
+                    continue;
+                }
                 return true;
             }
         }
@@ -213,6 +217,18 @@ pub fn resolve_data_dir(explicit: Option<&Path>) -> PathBuf {
     }
     if let Some(env_dir) = non_empty_env("CG_DATA_DIR") {
         return PathBuf::from(env_dir);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if unsafe { libc::geteuid() == 0 } {
+            return PathBuf::from("/Library/Application Support/ClaudeGuard");
+        }
+        if let Some(home) = non_empty_env("HOME") {
+            return PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("ClaudeGuard");
+        }
     }
     pick_default_data_base(
         non_empty_env("ProgramData").or_else(|| non_empty_env("PROGRAMDATA")),

@@ -142,19 +142,35 @@ pub fn unprotect_bytes(ciphertext: &[u8]) -> PlatformResult<Vec<u8>> {
 }
 
 #[cfg(not(windows))]
-pub fn protect_bytes(_plaintext: &[u8], _scope: DpapiScope) -> PlatformResult<Vec<u8>> {
-    Err(PlatformError::unsupported(
-        "dpapi_secrets",
-        "Win32 DPAPI is only supported on Windows",
-    ))
+pub fn protect_bytes(plaintext: &[u8], scope: DpapiScope) -> PlatformResult<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos::crypto::protect_bytes(plaintext, scope);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (plaintext, scope);
+        Err(PlatformError::unsupported(
+            "dpapi_secrets",
+            "Win32 DPAPI is only supported on Windows",
+        ))
+    }
 }
 
 #[cfg(not(windows))]
-pub fn unprotect_bytes(_ciphertext: &[u8]) -> PlatformResult<Vec<u8>> {
-    Err(PlatformError::unsupported(
-        "dpapi_secrets",
-        "Win32 DPAPI is only supported on Windows",
-    ))
+pub fn unprotect_bytes(ciphertext: &[u8]) -> PlatformResult<Vec<u8>> {
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos::crypto::unprotect_bytes(ciphertext);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = ciphertext;
+        Err(PlatformError::unsupported(
+            "dpapi_secrets",
+            "Win32 DPAPI is only supported on Windows",
+        ))
+    }
 }
 
 /// Encrypt a UTF-8 secret and encode as Base64.
@@ -497,12 +513,20 @@ pub fn aes256_gcm_encrypt(
 
 #[cfg(not(windows))]
 pub fn aes256_gcm_encrypt(
-    _key_32: &[u8; 32],
-    _nonce_12: &[u8; 12],
-    _aad: &[u8],
-    _plaintext: &[u8],
+    key_32: &[u8; 32],
+    nonce_12: &[u8; 12],
+    aad: &[u8],
+    plaintext: &[u8],
 ) -> Result<(Vec<u8>, [u8; 16]), String> {
-    Err("Windows CNG AES-256-GCM is only supported on Windows".into())
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos::crypto::aes256_gcm_encrypt(key_32, nonce_12, aad, plaintext);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (key_32, nonce_12, aad, plaintext);
+        Err("Windows CNG AES-256-GCM is only supported on Windows".into())
+    }
 }
 
 /// Decrypts and authenticates `ciphertext` + `tag_16` with AES-256-GCM using native Windows CNG.
@@ -519,13 +543,21 @@ pub fn aes256_gcm_decrypt(
 
 #[cfg(not(windows))]
 pub fn aes256_gcm_decrypt(
-    _key_32: &[u8; 32],
-    _nonce_12: &[u8; 12],
-    _aad: &[u8],
-    _ciphertext: &[u8],
-    _tag_16: &[u8; 16],
+    key_32: &[u8; 32],
+    nonce_12: &[u8; 12],
+    aad: &[u8],
+    ciphertext: &[u8],
+    tag_16: &[u8; 16],
 ) -> Result<Vec<u8>, String> {
-    Err("Windows CNG AES-256-GCM is only supported on Windows".into())
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos::crypto::aes256_gcm_decrypt(key_32, nonce_12, aad, ciphertext, tag_16);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (key_32, nonce_12, aad, ciphertext, tag_16);
+        Err("Windows CNG AES-256-GCM is only supported on Windows".into())
+    }
 }
 
 struct ZeroizeKey([u8; AES256_KEY_LEN]);

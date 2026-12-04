@@ -237,7 +237,7 @@ impl DaemonRuntime {
 
         let initial_wsl_srv = if config.enable_background_loop {
             let init_snap = coordinator.snapshot();
-            if init_snap.config.wsl_bridge_enabled {
+            if !cfg!(target_os = "macos") && init_snap.config.wsl_bridge_enabled {
                 let token_dir = crate::hook_installer::resolve_interactive_user_home();
                 match crate::wsl_bridge::WslBridgeServer::start_with_mode(
                     coordinator.clone(),
@@ -889,7 +889,7 @@ mod win_service {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod stub_service {
     use super::*;
 
@@ -921,7 +921,13 @@ pub use win_service::{
     install_service, query_service_status, run_as_windows_service, uninstall_service,
 };
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub use crate::service_macos::{
+    install_service, query_service_status, run_as_macos_service as run_as_windows_service,
+    uninstall_service,
+};
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 pub use stub_service::{
     install_service, query_service_status, run_as_windows_service, uninstall_service,
 };

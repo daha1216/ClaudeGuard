@@ -1691,6 +1691,12 @@ pub fn user_home_dirs_from_roots(
 /// Collect real interactive user homes: `ProfileList` (with `active_interactive_user_sid` first),
 /// followed by `%USERPROFILE%` (non-`systemprofile`) and `C:\Users\*` fallback.
 pub fn user_home_dirs() -> Vec<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos::vault::macos_user_home_dirs();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
     let mut homes = Vec::new();
     let mut seen = HashSet::new();
 
@@ -1718,6 +1724,7 @@ pub fn user_home_dirs() -> Vec<PathBuf> {
         }
     }
     homes
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -4020,13 +4027,16 @@ impl ProcessScanner {
             collected
         };
 
-        let snap = build_process_snapshot_from_table(
+        #[allow(unused_mut)]
+        let mut snap = build_process_snapshot_from_table(
             all_procs,
             &claude_dirs_l,
             &chatgpt_dirs_l,
             &ag_dirs_l,
             unix_now(),
         );
+        #[cfg(target_os = "macos")]
+        crate::macos::process::enrich_process_snapshot_macos(&mut snap);
         *self.cache.write().unwrap_or_else(|e| e.into_inner()) = snap.clone();
         snap
     }

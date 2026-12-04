@@ -206,7 +206,13 @@ impl UiLabelExt for CleanRoomVector {
     fn label(self) -> &'static str {
         match self {
             Self::ClaudeCodeState => "V1 · CLI 身份与遥测队列",
-            Self::DesktopChromiumAndCrashpad => "V2 · 桌面/MSIX 与崩溃信封",
+            Self::DesktopChromiumAndCrashpad => {
+                if cfg!(target_os = "macos") {
+                    "V2 · 桌面缓存与崩溃信封"
+                } else {
+                    "V2 · 桌面/MSIX 与崩溃信封"
+                }
+            }
             Self::WindowsCredentialManager => "V3 · 系统凭据钥匙串",
             Self::OrphanMemoryProcess => "V4 · 内存驻留孤儿进程",
         }

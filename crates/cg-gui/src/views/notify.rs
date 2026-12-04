@@ -201,7 +201,11 @@ pub fn render_notify_page(
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(p.text_primary))
-                                .child("Windows 系统通知"),
+                                .child(if cfg!(target_os = "macos") {
+                                    "macOS 系统通知"
+                                } else {
+                                    "Windows 系统通知"
+                                }),
                         )
                         .child(
                             div()

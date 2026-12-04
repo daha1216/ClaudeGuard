@@ -21,6 +21,8 @@ pub mod firewall_com;
 pub mod hygiene_win;
 pub mod ip_intel;
 pub mod leak_shield_win;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod mihomo_win;
 pub mod netwatch_win;
 pub mod notify_win;
@@ -333,12 +335,16 @@ impl PlatformDriver for WindowsPlatformDriver {
     }
 }
 
-/// Platform driver alias (`WindowsPlatformDriver` on Windows, `UnsupportedPlatformDriver` elsewhere).
+/// Platform driver alias (`WindowsPlatformDriver` on Windows, `MacosPlatformDriver` on macOS).
 #[cfg(windows)]
 pub type NativePlatformDriver = WindowsPlatformDriver;
 
+/// Platform driver alias (`WindowsPlatformDriver` on Windows, `MacosPlatformDriver` on macOS).
+#[cfg(target_os = "macos")]
+pub type NativePlatformDriver = macos::MacosPlatformDriver;
+
 /// Platform driver alias (`WindowsPlatformDriver` on Windows, `UnsupportedPlatformDriver` elsewhere).
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 pub type NativePlatformDriver = UnsupportedPlatformDriver;
 
 /// Construct the default driver for the current compile target.
