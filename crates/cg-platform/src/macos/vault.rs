@@ -60,10 +60,7 @@ pub fn macos_user_home_dirs() -> Vec<PathBuf> {
             .flatten()
             .map(|e| e.path())
             .filter(|p| {
-                let name = p
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default();
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
                 !name.is_empty()
                     && !name.starts_with('.')
                     && !name.eq_ignore_ascii_case("Shared")
@@ -107,6 +104,7 @@ pub fn write_macos_vault_shell_script(
     env_pairs: &[(String, String)],
 ) -> Result<PathBuf, String> {
     let script_path = vault_root.join("vault-env.sh");
+    crate::vault_win::ensure_no_reparse_points_chain(&script_path)?;
     let mut out = String::new();
     out.push_str("#!/bin/zsh\n");
     out.push_str(&format!(
@@ -124,6 +122,7 @@ pub fn write_macos_vault_shell_script(
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&script_path, std::fs::Permissions::from_mode(0o755));
     }
+    crate::macos::path_guard::restore_macos_user_ownership_if_root(&script_path);
     Ok(script_path)
 }
 
@@ -139,6 +138,9 @@ mod tests {
             PathBuf::from("/Users/alice/Library/Application Support/ClaudeGuard/Vaults")
         );
         let homes = macos_user_home_dirs();
-        assert!(!homes.is_empty(), "should discover at least one macOS user home");
+        assert!(
+            !homes.is_empty(),
+            "should discover at least one macOS user home"
+        );
     }
 }

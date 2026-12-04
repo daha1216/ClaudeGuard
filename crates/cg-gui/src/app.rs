@@ -3612,7 +3612,6 @@ pub fn open_console_window(ctrl: Entity<AppController>, cx: &mut App) {
                 appears_transparent: true,
                 traffic_light_position: cfg!(target_os = "macos")
                     .then_some(point(px(18.), px(24.))),
-                ..Default::default()
             }),
             kind: WindowKind::Normal,
             is_resizable: true,
@@ -4905,7 +4904,11 @@ fn render_ceramic_header(
         .gap(px(10.));
 
     // Left: Sculpted Optical Prism Sanctuary Brand Mark + Policy selector
-    let brand_size = if cfg!(target_os = "macos") { 22.0 } else { 28.0 };
+    let brand_size = if cfg!(target_os = "macos") {
+        22.0
+    } else {
+        28.0
+    };
     let brand_emblem = if tripped {
         div()
             .w(px(brand_size))
@@ -4919,7 +4922,11 @@ fn render_ceramic_header(
             .justify_center()
             .child(ui_icon(
                 "icons/ui/shield_alert.svg",
-                if cfg!(target_os = "macos") { 13.0 } else { 15.5 },
+                if cfg!(target_os = "macos") {
+                    13.0
+                } else {
+                    15.5
+                },
                 p.badge_fail.text,
             ))
     } else {

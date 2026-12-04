@@ -44,23 +44,32 @@ jobs:
       - name: Resolve version
         id: ver
         shell: bash
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
-          if [[ -n "${{ github.event.inputs.version }}" ]]; then
-            VER="${{ github.event.inputs.version }}"
+          if [[ -n "${INPUT_VERSION}" ]]; then
+            VER="${INPUT_VERSION#v}"
           elif [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
             VER="${GITHUB_REF_NAME#v}"
           else
             VER="$(grep -m1 '^version' crates/cg-daemon/Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
           fi
-          echo "version=${VER#v}" >> "$GITHUB_OUTPUT"
+          if [[ ! "${VER}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid version string: ${VER}"
+            exit 1
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
       - name: Build and package macOS DMG
         shell: bash
+        env:
+          MATRIX_ARCH: ${{ matrix.arch }}
+          PKG_VERSION: ${{ steps.ver.outputs.version }}
         run: |
           chmod +x scripts/package-macos.sh scripts/uninstall-macos.sh
           ./scripts/package-macos.sh \
-            --arch "${{ matrix.arch }}" \
-            --version "${{ steps.ver.outputs.version }}" \
+            --arch "${MATRIX_ARCH}" \
+            --version "${PKG_VERSION}" \
             --profile release \
             --out-dir dist/macos
 
@@ -84,11 +93,11 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Combine SHA256SUMS.txt
+      - name: Combine SHA256SUMS-macos.txt
         shell: bash
         run: |
           cd release-assets
-          cat *.sha256 | sort > SHA256SUMS.txt
+          cat *.sha256 | sort > SHA256SUMS-macos.txt
           rm -f *.sha256
           ls -la
 
@@ -97,5 +106,5 @@ jobs:
         with:
           files: |
             release-assets/*.dmg
-            release-assets/SHA256SUMS.txt
-          generate_release_notes: true
+            release-assets/SHA256SUMS-macos.txt
+          generate_release_notes: false

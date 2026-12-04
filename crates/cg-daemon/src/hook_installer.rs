@@ -60,23 +60,24 @@ pub fn resolve_cli_exe_path() -> PathBuf {
     PathBuf::from(r"C:\Program Files\ClaudeGuard\claudeguard-cli.exe")
 }
 
+fn env_user_home_os() -> Option<std::ffi::OsString> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::var_os("USERPROFILE")
+    }
+}
+
 /// Resolves the active interactive user's home directory (Session-0 safe).
 pub fn resolve_interactive_user_home() -> Option<PathBuf> {
     cg_platform::process_win::user_home_dirs()
         .into_iter()
         .next()
         .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .or_else(|| {
-                    #[cfg(target_os = "macos")]
-                    {
-                        std::env::var_os("HOME")
-                    }
-                    #[cfg(not(target_os = "macos"))]
-                    {
-                        None
-                    }
-                })
+            env_user_home_os()
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
         })
@@ -768,17 +769,7 @@ pub fn read_public_hook_policy_in(dir: &Path) -> Option<PublicHookPolicy> {
 
 /// Reads the current user's `.claudeguard-hook-policy.json` from `USERPROFILE` or interactive user home.
 pub fn read_public_hook_policy() -> Option<PublicHookPolicy> {
-    if let Some(up) = std::env::var_os("USERPROFILE")
-        .or_else(|| {
-            #[cfg(target_os = "macos")]
-            {
-                std::env::var_os("HOME")
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                None
-            }
-        })
+    if let Some(up) = env_user_home_os()
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
     {
@@ -939,6 +930,8 @@ fn atomic_write_bytes(target: &Path, bytes: &[u8]) -> Result<(), String> {
         .map_err(|e| format!("原子替换 {} 失败：{}", target.display(), e.error))?;
     #[cfg(windows)]
     ensure_interactive_user_modify_dacl_if_service(target);
+    #[cfg(target_os = "macos")]
+    cg_platform::macos::path_guard::restore_macos_user_ownership_if_root(target);
     Ok(())
 }
 

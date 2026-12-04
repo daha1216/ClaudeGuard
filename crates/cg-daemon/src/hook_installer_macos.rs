@@ -57,9 +57,7 @@ codex() {{
 /// Renders the marked `~/.zshrc` snippet sourcing `~/.config/claudeguard/shell-gate.zsh`.
 pub fn render_zshrc_block(gate_script: &Path) -> String {
     let script_q = sh_single_quote(&gate_script.to_string_lossy());
-    format!(
-        "{ZSHRC_START_MARKER}\n[[ -r {script_q} ]] && source {script_q}\n{ZSHRC_END_MARKER}\n"
-    )
+    format!("{ZSHRC_START_MARKER}\n[[ -r {script_q} ]] && source {script_q}\n{ZSHRC_END_MARKER}\n")
 }
 
 /// Strips any existing ClaudeGuard marked block from a `.zshrc` string.
@@ -115,10 +113,13 @@ pub fn sync_macos_zsh_profile(
     cli_exe: &Path,
     install: bool,
 ) -> Result<(), String> {
+    cg_platform::vault_win::ensure_no_reparse_points_chain(zshrc_path)?;
     let user_home = zshrc_path
         .parent()
         .ok_or_else(|| format!("invalid zshrc path: {}", zshrc_path.display()))?;
+    cg_platform::vault_win::safe_create_dir_all_no_reparse(user_home)?;
     let gate_script = shell_gate_script_path(user_home);
+    cg_platform::vault_win::ensure_no_reparse_points_chain(&gate_script)?;
 
     if install {
         if let Some(parent) = gate_script.parent() {
@@ -126,13 +127,24 @@ pub fn sync_macos_zsh_profile(
         }
         std::fs::write(&gate_script, render_shell_gate_script(cli_exe))
             .map_err(|e| format!("failed to write {}: {e}", gate_script.display()))?;
+        cg_platform::macos::path_guard::restore_macos_user_ownership_if_root(&gate_script);
     } else if gate_script.is_file() {
         let _ = std::fs::remove_file(&gate_script);
     }
 
     let existing = if zshrc_path.is_file() {
-        std::fs::read_to_string(zshrc_path)
-            .map_err(|e| format!("failed to read {}: {e}", zshrc_path.display()))?
+        let raw = std::fs::read_to_string(zshrc_path)
+            .map_err(|e| format!("failed to read {}: {e}", zshrc_path.display()))?;
+        let already_wrapped = raw.contains(ZSHRC_START_MARKER) && raw.contains(ZSHRC_END_MARKER);
+        let bak_path = PathBuf::from(format!("{}.cg-bak", zshrc_path.display()));
+        if (!bak_path.exists() || !already_wrapped)
+            && cg_platform::vault_win::ensure_no_reparse_points_chain(&bak_path).is_ok()
+        {
+            if std::fs::write(&bak_path, raw.as_bytes()).is_ok() {
+                cg_platform::macos::path_guard::restore_macos_user_ownership_if_root(&bak_path);
+            }
+        }
+        raw
     } else if !install {
         return Ok(());
     } else {
@@ -144,7 +156,9 @@ pub fn sync_macos_zsh_profile(
         return Ok(());
     }
     std::fs::write(zshrc_path, updated)
-        .map_err(|e| format!("failed to write {}: {e}", zshrc_path.display()))
+        .map_err(|e| format!("failed to write {}: {e}", zshrc_path.display()))?;
+    cg_platform::macos::path_guard::restore_macos_user_ownership_if_root(zshrc_path);
+    Ok(())
 }
 
 #[cfg(test)]

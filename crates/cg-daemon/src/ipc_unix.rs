@@ -16,7 +16,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::coordinator::CoordinatorHandle;
-use crate::ipc_pipe::{PipeError, MAX_PIPE_INSTANCES, MAX_REQUEST_FRAME_BYTES};
+use crate::ipc_pipe::{
+    is_readonly_pipe_request, PipeError, MAX_PIPE_INSTANCES, MAX_REQUEST_FRAME_BYTES,
+};
 use crate::protocol::{
     decode_frame, encode_frame, ErrorCode, FrameError, PipeRequest, PipeResponse,
     DEFAULT_PIPE_NAME, MAX_FRAME_BYTES,
@@ -141,10 +143,16 @@ fn prepare_socket_dir(socket_path: &Path, is_root_prod: bool) -> Result<(), Pipe
         .parent()
         .ok_or_else(|| PipeError::AccessDenied("invalid unix socket path without parent".into()))?;
     fs::create_dir_all(parent).map_err(|e| {
-        PipeError::AccessDenied(format!("failed to create socket dir {}: {e}", parent.display()))
+        PipeError::AccessDenied(format!(
+            "failed to create socket dir {}: {e}",
+            parent.display()
+        ))
     })?;
     let meta = fs::symlink_metadata(parent).map_err(|e| {
-        PipeError::AccessDenied(format!("failed to stat socket dir {}: {e}", parent.display()))
+        PipeError::AccessDenied(format!(
+            "failed to stat socket dir {}: {e}",
+            parent.display()
+        ))
     })?;
     if meta.file_type().is_symlink() || !meta.is_dir() {
         return Err(PipeError::AccessDenied(format!(
@@ -159,10 +167,26 @@ fn prepare_socket_dir(socket_path: &Path, is_root_prod: bool) -> Result<(), Pipe
 
 fn is_peer_authorized(server_uid: u32, client_uid: u32) -> bool {
     if server_uid == 0 {
-        // Root LaunchDaemon: allow root or regular local macOS user accounts (UID >= 500).
+        // Root LaunchDaemon: allow root or regular local macOS user accounts (UID >= 500) to connect
+        // for read-only inspection; mutating requests are further gated by `is_mutating_peer_authorized`.
         client_uid == 0 || client_uid >= 500
     } else {
         // User-scoped --console daemon: only same user or root.
+        client_uid == server_uid || client_uid == 0
+    }
+}
+
+fn active_console_uid() -> Option<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = fs::metadata("/dev/console").ok()?;
+    let uid = meta.uid();
+    (uid >= 500).then_some(uid)
+}
+
+fn is_mutating_peer_authorized(server_uid: u32, client_uid: u32, console_uid: Option<u32>) -> bool {
+    if server_uid == 0 {
+        client_uid == 0 || console_uid == Some(client_uid)
+    } else {
         client_uid == server_uid || client_uid == 0
     }
 }
@@ -183,7 +207,9 @@ fn read_frame_from_stream<R: Read>(
                 std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
             ) =>
         {
-            return Err(PipeError::BusyTimeout(format!("socket read timed out: {e}")));
+            return Err(PipeError::BusyTimeout(format!(
+                "socket read timed out: {e}"
+            )));
         }
         Err(e) => {
             return Err(PipeError::Win32 {
@@ -205,16 +231,18 @@ fn read_frame_from_stream<R: Read>(
     let mut frame = Vec::with_capacity(4 + payload_len);
     frame.extend_from_slice(&len_buf);
     frame.resize(4 + payload_len, 0);
-    reader.read_exact(&mut frame[4..]).map_err(|e| match e.kind() {
-        std::io::ErrorKind::UnexpectedEof => PipeError::Disconnected,
-        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
-            PipeError::BusyTimeout(format!("socket payload read timed out: {e}"))
-        }
-        _ => PipeError::Win32 {
-            code: e.raw_os_error().unwrap_or(0) as u32,
-            context: format!("unix socket read payload: {e}"),
-        },
-    })?;
+    reader
+        .read_exact(&mut frame[4..])
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::UnexpectedEof => PipeError::Disconnected,
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+                PipeError::BusyTimeout(format!("socket payload read timed out: {e}"))
+            }
+            _ => PipeError::Win32 {
+                code: e.raw_os_error().unwrap_or(0) as u32,
+                context: format!("unix socket read payload: {e}"),
+            },
+        })?;
     Ok(frame)
 }
 
@@ -296,6 +324,21 @@ fn handle_client_connection(
             }
         };
 
+        if server_uid == 0
+            && !is_readonly_pipe_request(&req)
+            && !is_mutating_peer_authorized(server_uid, client_uid, active_console_uid())
+        {
+            let resp = PipeResponse::Error {
+                code: ErrorCode::AccessDenied,
+                message: "拒绝跨用户修改：仅当前活跃桌面控制台用户或 root 可修改守护策略".into(),
+                receipt: None,
+            };
+            if let Ok(encoded) = encode_frame(&resp) {
+                let _ = write_all_stream(&mut stream, &encoded);
+            }
+            continue;
+        }
+
         let resp = coordinator.dispatch(req);
         let encoded = match encode_frame(&resp) {
             Ok(bytes) => bytes,
@@ -329,8 +372,7 @@ impl PipeServer {
     pub fn start(pipe_name: &str, coordinator: CoordinatorHandle) -> Result<Self, PipeError> {
         let socket_path = resolve_unix_socket_path(pipe_name, false);
         let server_uid = current_euid();
-        let is_root_prod =
-            server_uid == 0 && socket_path.starts_with(Path::new(ROOT_SOCKET_DIR));
+        let is_root_prod = server_uid == 0 && socket_path.starts_with(Path::new(ROOT_SOCKET_DIR));
         prepare_socket_dir(&socket_path, is_root_prod)?;
 
         // Clean up stale socket file if no live server is listening.
@@ -354,10 +396,12 @@ impl PipeServer {
         // actual caller authorization is enforced strictly via kernel `getpeereid` in `is_peer_authorized`.
         let sock_mode = if is_root_prod { 0o666 } else { 0o600 };
         let _ = fs::set_permissions(&socket_path, fs::Permissions::from_mode(sock_mode));
-        listener.set_nonblocking(true).map_err(|e| PipeError::Win32 {
-            code: e.raw_os_error().unwrap_or(0) as u32,
-            context: format!("set_nonblocking on listener: {e}"),
-        })?;
+        listener
+            .set_nonblocking(true)
+            .map_err(|e| PipeError::Win32 {
+                code: e.raw_os_error().unwrap_or(0) as u32,
+                context: format!("set_nonblocking on listener: {e}"),
+            })?;
 
         let stop = Arc::new(AtomicBool::new(false));
         let active_conns = Arc::new(AtomicUsize::new(0));
@@ -627,6 +671,11 @@ mod tests {
         assert!(!is_peer_authorized(501, 502));
         assert!(is_peer_authorized(0, 501));
         assert!(!is_peer_authorized(0, 200));
+        assert!(is_mutating_peer_authorized(0, 0, None));
+        assert!(is_mutating_peer_authorized(0, 501, Some(501)));
+        assert!(!is_mutating_peer_authorized(0, 502, Some(501)));
+        assert!(!is_mutating_peer_authorized(0, 501, None));
+        assert!(is_mutating_peer_authorized(501, 501, None));
 
         let initial = GuardSnapshot {
             lifecycle: Lifecycle::Armed,

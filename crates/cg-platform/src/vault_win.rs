@@ -213,6 +213,8 @@ pub fn safe_create_dir_all_no_reparse(path: &Path) -> Result<(), String> {
                     .map_err(|err| format!("创建目录失败（{}）：{err}", cur.display()))?;
                 // Re-verify immediately after creation.
                 ensure_no_reparse_points_chain(&cur)?;
+                #[cfg(target_os = "macos")]
+                crate::macos::path_guard::restore_macos_user_ownership_if_root(&cur);
             }
             Err(e) => {
                 return Err(format!("检查目录失败（{}）：{e}", cur.display()));
@@ -388,6 +390,8 @@ pub(crate) fn atomic_write_no_reparse(target_path: &Path, bytes: &[u8]) -> Resul
                 target_path.display()
             ));
         }
+        #[cfg(target_os = "macos")]
+        crate::macos::path_guard::restore_macos_user_ownership_if_root(target_path);
     }
     Ok(())
 }
@@ -599,7 +603,8 @@ pub fn seed_isolated_ide_telemetry_ids(ide_user_data_dir: &Path) -> Result<PathB
 }
 
 fn infer_user_home_from_vaults_root(vaults_root: &Path) -> Option<PathBuf> {
-    // `<home>\AppData\Local\ClaudeGuard\Vaults` -> `<home>`
+    // Windows: `<home>\AppData\Local\ClaudeGuard\Vaults` -> `<home>`
+    // macOS:   `<home>/Library/Application Support/ClaudeGuard/Vaults` -> `<home>`
     let cg = vaults_root.parent()?;
     if !cg
         .file_name()
@@ -607,18 +612,18 @@ fn infer_user_home_from_vaults_root(vaults_root: &Path) -> Option<PathBuf> {
     {
         return None;
     }
-    let local = cg.parent()?;
-    let appdata = local.parent()?;
-    if !local
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("local"))
-        || !appdata
-            .file_name()
-            .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("appdata"))
-    {
+    let parent1 = cg.parent()?;
+    let parent2 = parent1.parent()?;
+    let p1_name = parent1.file_name()?.to_string_lossy();
+    let p2_name = parent2.file_name()?.to_string_lossy();
+    let is_windows_layout =
+        p1_name.eq_ignore_ascii_case("local") && p2_name.eq_ignore_ascii_case("appdata");
+    let is_macos_layout = p1_name.eq_ignore_ascii_case("application support")
+        && p2_name.eq_ignore_ascii_case("library");
+    if !is_windows_layout && !is_macos_layout {
         return None;
     }
-    appdata.parent().map(Path::to_path_buf)
+    parent2.parent().map(Path::to_path_buf)
 }
 
 /// Seeds `<claude_code_home>\.claude.json` with a fresh CSPRNG `anonymousId` and, when
@@ -718,6 +723,17 @@ fn has_non_empty_str(map: &serde_json::Map<String, serde_json::Value>, key: &str
         .is_some_and(|s| !s.trim().is_empty())
 }
 
+fn env_user_home_os() -> Option<std::ffi::OsString> {
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        std::env::var_os("USERPROFILE")
+    }
+}
+
 /// Plans isolated CLI arguments, environment variables, proxy overrides, and MSIX isolation strategy
 /// for launching `app` inside `vault`.
 pub fn plan_vault_launch_env_and_args(
@@ -731,17 +747,7 @@ pub fn plan_vault_launch_env_and_args(
     let home = if crate::access_win::is_session_zero() {
         crate::process_win::user_home_dirs().into_iter().next()
     } else {
-        std::env::var_os("USERPROFILE")
-            .or_else(|| {
-                #[cfg(target_os = "macos")]
-                {
-                    std::env::var_os("HOME")
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    None
-                }
-            })
+        env_user_home_os()
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .filter(|h| !is_service_profile_path(h))
