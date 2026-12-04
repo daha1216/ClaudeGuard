@@ -1199,9 +1199,11 @@ mod win_impl {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "macos")))]
 mod stub_impl {
     use super::*;
+    use crate::coordinator::CoordinatorHandle;
+    use crate::protocol::PipeResponse;
 
     pub struct SecurityDescriptorGuard;
 
