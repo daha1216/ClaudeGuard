@@ -329,7 +329,7 @@ fn handle_client_connection(
             && !is_mutating_peer_authorized(server_uid, client_uid, active_console_uid())
         {
             let resp = PipeResponse::Error {
-                code: ErrorCode::AccessDenied,
+                code: ErrorCode::InvalidRequest,
                 message: "拒绝跨用户修改：仅当前活跃桌面控制台用户或 root 可修改守护策略".into(),
                 receipt: None,
             };

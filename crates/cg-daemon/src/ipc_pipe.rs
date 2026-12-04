@@ -9,15 +9,18 @@
 //!   snapshot responses) and `15_000 ms` overlapped I/O deadlines on both server and client.
 //! - Rejects mutating IPC requests from non-active Windows sessions when running in Session 0.
 
+#[cfg(windows)]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(windows)]
 use std::sync::{Arc, Mutex};
+#[cfg(windows)]
 use std::thread::JoinHandle;
 
+#[cfg(windows)]
 use crate::coordinator::CoordinatorHandle;
-use crate::protocol::{
-    encode_frame, ErrorCode, FrameError, PipeRequest, PipeResponse, DEFAULT_PIPE_NAME,
-    MAX_FRAME_BYTES,
-};
+#[cfg(windows)]
+use crate::protocol::{encode_frame, ErrorCode, PipeResponse, MAX_FRAME_BYTES};
+use crate::protocol::{FrameError, PipeRequest, DEFAULT_PIPE_NAME};
 
 /// Default SDDL ACL for `\\.\pipe\ClaudeGuardV4`:
 /// - `SY` (LocalSystem): Generic All
