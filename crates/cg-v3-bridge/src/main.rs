@@ -27,6 +27,7 @@ const EMBEDDED_SETUP: &[u8] = include_bytes!(env!("CG_EMBEDDED_SETUP_PATH"));
 const EMBEDDED_SETUP: &[u8] = &[];
 
 const WAITER_FLAG: &str = "--cg-wait";
+const ELEVATED_RETRY_FLAG: &str = "--cg-elevated";
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MAX_JSON_DEPTH: usize = 64;
 const DATA_DIR_SDDL: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
@@ -489,49 +490,112 @@ fn non_empty_env_dir(var_name: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum StagingDirError {
+    NeedsElevation(String),
+    Fatal(String),
+}
+
+impl StagingDirError {
+    fn into_message(self) -> String {
+        match self {
+            Self::NeedsElevation(msg) | Self::Fatal(msg) => msg,
+        }
+    }
+}
+
+fn is_non_dir_file(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_dir())
+}
+
+fn classify_create_dir_error(
+    err: &std::io::Error,
+    cg_root: &Path,
+    staging: &Path,
+    is_elevated: bool,
+) -> StagingDirError {
+    let is_access_or_inaccessible_existing = matches!(
+        err.kind(),
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
+    ) || matches!(err.raw_os_error(), Some(5 | 183));
+    if !is_elevated
+        && is_access_or_inaccessible_existing
+        && !is_non_dir_file(cg_root)
+        && !is_non_dir_file(staging)
+    {
+        return StagingDirError::NeedsElevation(format!(
+            "受保护升级暂存目录（{}）需要管理员权限访问，请以管理员身份运行升级程序：{err}",
+            staging.display()
+        ));
+    }
+    StagingDirError::Fatal(format!(
+        "无法创建受保护升级暂存目录（{}）：{err}",
+        staging.display()
+    ))
+}
+
 /// Resolves and hardens `%ProgramData%\ClaudeGuard\staging` with reparse-point rejection and
 /// protected DACL (`DATA_DIR_SDDL`). Never falls back to world/user-writable `%TEMP%`.
-fn ensure_staging_dir_in(program_data: Option<PathBuf>) -> Result<PathBuf, String> {
-    let pd = program_data
-        .ok_or_else(|| "无法读取系统 ProgramData 目录，拒绝回退至临时目录执行升级".to_string())?;
+fn ensure_staging_dir_in_detailed(
+    program_data: Option<PathBuf>,
+    is_elevated: bool,
+) -> Result<PathBuf, StagingDirError> {
+    let pd = program_data.ok_or_else(|| {
+        StagingDirError::Fatal("无法读取系统 ProgramData 目录，拒绝回退至临时目录执行升级".into())
+    })?;
     if has_reparse_point_in_chain(&pd) {
-        return Err(format!(
+        return Err(StagingDirError::Fatal(format!(
             "检测到 ProgramData 目录存在符号链接或目录联接，已中止升级：{}",
             pd.display()
-        ));
+        )));
     }
     let cg_root = pd.join("ClaudeGuard");
     let staging = cg_root.join("staging");
     if has_reparse_point_in_chain(&staging) {
-        return Err(format!(
+        return Err(StagingDirError::Fatal(format!(
             "检测到升级暂存目录存在符号链接或目录联接，已中止升级：{}",
             staging.display()
-        ));
+        )));
+    }
+    if is_non_dir_file(&cg_root) || is_non_dir_file(&staging) {
+        return Err(StagingDirError::Fatal(format!(
+            "无法创建受保护升级暂存目录（{}）：路径已被普通文件占用",
+            staging.display()
+        )));
     }
     let root_existed = cg_root.exists();
     fs::create_dir_all(&staging)
-        .map_err(|e| format!("无法创建受保护升级暂存目录（{}）：{e}", staging.display()))?;
+        .map_err(|e| classify_create_dir_error(&e, &cg_root, &staging, is_elevated))?;
     if has_reparse_point_in_chain(&staging) {
-        return Err(format!(
+        return Err(StagingDirError::Fatal(format!(
             "创建后检测到升级暂存目录存在符号链接或目录联接，已中止升级：{}",
             staging.display()
-        ));
+        )));
     }
     if !root_existed {
         win_api::apply_secure_staging_dacl(&cg_root)?;
     }
     win_api::apply_secure_staging_dacl(&staging)?;
     if has_reparse_point_in_chain(&staging) {
-        return Err(format!(
+        return Err(StagingDirError::Fatal(format!(
             "加固权限后检测到升级暂存目录存在重解析点，已中止升级：{}",
             staging.display()
-        ));
+        )));
     }
     Ok(staging)
 }
 
-fn ensure_staging_dir() -> Result<PathBuf, String> {
-    ensure_staging_dir_in(non_empty_env_dir("ProgramData"))
+#[cfg(test)]
+fn ensure_staging_dir_in(program_data: Option<PathBuf>) -> Result<PathBuf, String> {
+    ensure_staging_dir_in_detailed(program_data, win_api::is_current_process_elevated())
+        .map_err(StagingDirError::into_message)
+}
+
+fn ensure_staging_dir_detailed() -> Result<PathBuf, StagingDirError> {
+    ensure_staging_dir_in_detailed(
+        non_empty_env_dir("ProgramData"),
+        win_api::is_current_process_elevated(),
+    )
 }
 
 /// Copies legacy v3 `%APPDATA%\ClaudeGuard\config.json` into `%ProgramData%\ClaudeGuard\config.json`
@@ -843,7 +907,7 @@ mod win_api {
         }
     }
 
-    fn is_current_process_elevated() -> bool {
+    pub fn is_current_process_elevated() -> bool {
         let mut tok: *mut c_void = std::ptr::null_mut();
         if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut tok) } == 0
             || tok.is_null()
@@ -920,7 +984,7 @@ mod win_api {
     /// Applies protected `DATA_DIR_SDDL` (`SY+BA` when elevated; `SY+BA+<current_user_sid>` when
     /// unelevated so unprivileged callers strip `Users`/`Everyone` inheritance without locking
     /// themselves out before UAC elevation).
-    pub fn apply_secure_staging_dacl(dir: &Path) -> Result<(), String> {
+    pub fn apply_secure_staging_dacl(dir: &Path) -> Result<(), super::StagingDirError> {
         let sddl = if is_current_process_elevated() {
             super::DATA_DIR_SDDL.to_string()
         } else if let Some(sid) = current_user_sid_string() {
@@ -940,10 +1004,10 @@ mod win_api {
             )
         };
         if conv_ok == 0 || sd_ptr.is_null() {
-            return Err(format!(
+            return Err(super::StagingDirError::Fatal(format!(
                 "解析暂存目录 SDDL 安全描述符失败：{}",
                 dir.display()
-            ));
+            )));
         }
         let _sd_guard = LocalMemGuard(sd_ptr);
 
@@ -959,7 +1023,10 @@ mod win_api {
             )
         };
         if dacl_ok == 0 || dacl_present == 0 || dacl_ptr.is_null() {
-            return Err(format!("提取暂存目录 DACL 失败：{}", dir.display()));
+            return Err(super::StagingDirError::Fatal(format!(
+                "提取暂存目录 DACL 失败：{}",
+                dir.display()
+            )));
         }
 
         let path_w = wide_null(dir.as_os_str());
@@ -975,10 +1042,16 @@ mod win_api {
             )
         };
         if rc != 0 {
-            return Err(format!(
+            if rc == 5 && !is_current_process_elevated() {
+                return Err(super::StagingDirError::NeedsElevation(format!(
+                    "加固升级暂存目录权限需要管理员权限（win32={rc}）：{}",
+                    dir.display()
+                )));
+            }
+            return Err(super::StagingDirError::Fatal(format!(
                 "加固升级暂存目录权限失败（win32={rc}）：{}",
                 dir.display()
-            ));
+            )));
         }
         Ok(())
     }
@@ -1030,6 +1103,37 @@ mod win_api {
         }
         Ok(exit_code == 0)
     }
+
+    pub fn relaunch_self_elevated(exe: &Path, flag: &str) -> Result<(), String> {
+        let op = wide_null(OsStr::new("runas"));
+        let file = wide_null(exe.as_os_str());
+        let params = wide_null(OsStr::new(flag));
+        let mut sei = ShellExecuteInfoW {
+            cb_size: std::mem::size_of::<ShellExecuteInfoW>() as u32,
+            f_mask: 0,
+            hwnd: std::ptr::null_mut(),
+            lp_verb: op.as_ptr(),
+            lp_file: file.as_ptr(),
+            lp_parameters: params.as_ptr(),
+            lp_directory: std::ptr::null(),
+            n_show: SW_SHOWNORMAL,
+            h_inst_app: std::ptr::null_mut(),
+            lp_id_list: std::ptr::null_mut(),
+            lp_class: std::ptr::null(),
+            hkey_class: std::ptr::null_mut(),
+            dw_hot_key: 0,
+            h_icon_or_monitor: std::ptr::null_mut(),
+            h_process: std::ptr::null_mut(),
+        };
+        let ok = unsafe { ShellExecuteExW(&mut sei) };
+        if ok == 0 {
+            return Err(
+                "需要管理员权限以访问受保护升级暂存目录，请确认 UAC 授权或右键选择「以管理员身份运行」。"
+                    .into(),
+            );
+        }
+        Ok(())
+    }
 }
 
 #[cfg(not(windows))]
@@ -1038,11 +1142,17 @@ mod win_api {
     pub fn show_error(title: &str, msg: &str) {
         eprintln!("{title}: {msg}");
     }
-    pub fn apply_secure_staging_dacl(_dir: &Path) -> Result<(), String> {
+    pub fn is_current_process_elevated() -> bool {
+        true
+    }
+    pub fn apply_secure_staging_dacl(_dir: &Path) -> Result<(), super::StagingDirError> {
         Ok(())
     }
     pub fn schedule_delete_on_reboot(_path: &Path) {}
     pub fn run_elevated_setup_and_wait(_setup_exe: &Path) -> Result<bool, String> {
+        Err("仅支持 Windows 平台".into())
+    }
+    pub fn relaunch_self_elevated(_exe: &Path, _flag: &str) -> Result<(), String> {
         Err("仅支持 Windows 平台".into())
     }
 }
@@ -1108,7 +1218,7 @@ fn run_waiter(args: WaiterArgs) -> Result<(), String> {
     }
 }
 
-fn run_primary() -> Result<(), String> {
+fn run_primary(already_elevated_retry: bool) -> Result<(), String> {
     let cur_exe = std::env::current_exe().map_err(|e| format!("无法定位当前升级程序路径：{e}"))?;
     let app_dir = cur_exe
         .parent()
@@ -1135,7 +1245,16 @@ fn run_primary() -> Result<(), String> {
     // then migrate legacy v3 `%APPDATA%\ClaudeGuard\config.json` into the hardened directory.
     let appdata = non_empty_env_dir("APPDATA");
     let programdata = non_empty_env_dir("ProgramData");
-    let staging = ensure_staging_dir()?;
+    let staging = match ensure_staging_dir_detailed() {
+        Ok(dir) => dir,
+        Err(StagingDirError::NeedsElevation(_))
+            if !already_elevated_retry && !win_api::is_current_process_elevated() =>
+        {
+            win_api::relaunch_self_elevated(&cur_exe, ELEVATED_RETRY_FLAG)?;
+            return Ok(());
+        }
+        Err(err) => return Err(err.into_message()),
+    };
     let _ = migrate_config_if_absent(appdata.as_deref(), programdata.as_deref());
 
     let setup_path = write_unique_file(
@@ -1226,7 +1345,8 @@ fn main() {
         }
         r
     } else {
-        run_primary()
+        let already_elevated_retry = args.iter().any(|a| a == ELEVATED_RETRY_FLAG);
+        run_primary(already_elevated_retry)
     };
 
     if let Err(msg) = res {
@@ -1463,5 +1583,51 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&fake_pd);
+    }
+
+    #[test]
+    fn staging_dir_classifies_inaccessible_existing_dir_as_needs_elevation_when_unelevated() {
+        let base = std::env::temp_dir().join(format!("cg-v3-elev-{}", unique_tag()));
+        fs::create_dir_all(&base).unwrap();
+        let cg_root = base.join("ClaudeGuard");
+        let staging = cg_root.join("staging");
+
+        // Unelevated + AlreadyExists (win32=183) or PermissionDenied (win32=5) on non-file paths -> NeedsElevation.
+        let err_183 = std::io::Error::from_raw_os_error(183);
+        let err_5 = std::io::Error::from_raw_os_error(5);
+        assert!(matches!(
+            classify_create_dir_error(&err_183, &cg_root, &staging, false),
+            StagingDirError::NeedsElevation(_)
+        ));
+        assert!(matches!(
+            classify_create_dir_error(&err_5, &cg_root, &staging, false),
+            StagingDirError::NeedsElevation(_)
+        ));
+
+        // When already elevated, the same OS errors must fail closed as Fatal (no relaunch loop).
+        assert!(matches!(
+            classify_create_dir_error(&err_183, &cg_root, &staging, true),
+            StagingDirError::Fatal(_)
+        ));
+        assert!(matches!(
+            classify_create_dir_error(&err_5, &cg_root, &staging, true),
+            StagingDirError::Fatal(_)
+        ));
+
+        // If a regular file occupies ClaudeGuard or staging, never request elevation.
+        fs::write(&cg_root, b"not-a-dir").unwrap();
+        assert!(matches!(
+            ensure_staging_dir_in_detailed(Some(base.clone()), false),
+            Err(StagingDirError::Fatal(_))
+        ));
+        fs::remove_file(&cg_root).unwrap();
+        fs::create_dir_all(&cg_root).unwrap();
+        fs::write(&staging, b"not-a-dir").unwrap();
+        assert!(matches!(
+            ensure_staging_dir_in_detailed(Some(base.clone()), false),
+            Err(StagingDirError::Fatal(_))
+        ));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
